@@ -1,6 +1,8 @@
 //! 文件 API：目录分页、下载直链与 HMAC 签名请求
-use super::super::{DriverError, DriverResult, FileDriver, FileEntry};
-use super::types::{DownloadUrlResp, FileListAo, ListFilesResp, SessionResp};
+use super::super::{CapacityInfo, CapacityScope, DriverError, DriverResult, FileDriver, FileEntry};
+use super::types::{
+    CapacityInfoResp, CloudCapacityInfo, DownloadUrlResp, FileListAo, ListFilesResp, SessionResp,
+};
 use super::util::{self, client_suffix, http_date, sign_get};
 use super::{parse_json, Cloud189Driver, API_URL, APP_ID, WEB_URL};
 use async_trait::async_trait;
@@ -247,5 +249,80 @@ impl FileDriver for Cloud189Driver {
         }
         debug!(file_id, "上游下载直链解析完成");
         Ok(url)
+    }
+
+    /// 容量统计：GET /portal/getUserSizeInfo.action
+    /// 账号总容量 = 个人云（cloudCapacityInfo）+ 家庭云（familyCapacityInfo）
+    async fn capacity(&self) -> DriverResult<CapacityInfo> {
+        let resp: CapacityInfoResp = self
+            .signed_get("/portal/getUserSizeInfo.action", vec![])
+            .await?;
+        if resp.res_code != 0 {
+            warn!(
+                res_code = resp.res_code,
+                upstream_msg = %resp.res_message,
+                "获取云盘容量失败"
+            );
+            return Err(DriverError::Upstream(format!(
+                "获取云盘容量失败: {}",
+                resp.res_message
+            )));
+        }
+        let info = combine_capacity(
+            &resp,
+            chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+        );
+        info!(
+            total = info.total,
+            used = info.used,
+            free = info.free,
+            personal = info.personal.is_some(),
+            family = info.family.is_some(),
+            "云盘容量信息获取完成"
+        );
+        Ok(info)
+    }
+}
+
+/// 把上游响应折算为统一容量结构：合计取个人云与家庭云之和（与上游顶层 totalSize 一致）
+pub(super) fn combine_capacity(resp: &CapacityInfoResp, updated_at: String) -> CapacityInfo {
+    fn to_scope(c: &CloudCapacityInfo) -> Option<CapacityScope> {
+        if c.total_size <= 0 && c.used_size <= 0 && c.free_size <= 0 {
+            return None;
+        }
+        let total = c.total_size.max(0);
+        let used = c.used_size.max(0);
+        // 上游偶尔不返回 freeSize，按 total - used 补齐
+        let free = if c.free_size > 0 {
+            c.free_size.max(0)
+        } else {
+            (total - used).max(0)
+        };
+        Some(CapacityScope { total, used, free })
+    }
+
+    let personal = to_scope(&resp.cloud_capacity_info);
+    let family = to_scope(&resp.family_capacity_info);
+    let scopes: Vec<&CapacityScope> = [&personal, &family].into_iter().flatten().collect();
+    if scopes.is_empty() {
+        return CapacityInfo {
+            total: resp.total_size.max(0),
+            used: 0,
+            free: 0,
+            updated_at,
+            personal,
+            family,
+        };
+    }
+    let total: i64 = scopes.iter().map(|s| s.total).sum();
+    let used: i64 = scopes.iter().map(|s| s.used).sum();
+    let free: i64 = scopes.iter().map(|s| s.free).sum();
+    CapacityInfo {
+        total,
+        used,
+        free,
+        updated_at,
+        personal,
+        family,
     }
 }

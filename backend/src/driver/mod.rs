@@ -16,6 +16,30 @@ pub struct FileEntry {
     pub ext: String,
 }
 
+/// 单个容量域（个人云 / 家庭云）的统计，字节
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CapacityScope {
+    pub total: i64,
+    pub used: i64,
+    pub free: i64,
+}
+
+/// 云盘容量概况（字节）；`total/used/free` 为账号下各容量域的合计（个人云 + 家庭云）
+/// `updated_at` 为采集时刻的本地时间
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CapacityInfo {
+    pub total: i64,
+    pub used: i64,
+    pub free: i64,
+    pub updated_at: String,
+    /// 个人云明细（驱动不返回时省略）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub personal: Option<CapacityScope>,
+    /// 家庭云明细（未开通/驱动不返回时省略）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub family: Option<CapacityScope>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct QrLogin {
     /// 展示给前端的二维码内容（通常是登录页 URL，前端转成二维码图）
@@ -73,7 +97,7 @@ pub enum DriverError {
 impl fmt::Display for DriverError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            DriverError::AuthRequired => write!(f, "未登录或登录已过期，请先在设置页完成登录"),
+            DriverError::AuthRequired => write!(f, "未登录或登录已过期，请重新登录"),
             DriverError::SessionExpired(m)
             | DriverError::InvalidInput(m)
             | DriverError::LoginFailed(m)
@@ -114,6 +138,8 @@ pub type DriverResult<T> = Result<T, DriverError>;
 pub trait FileDriver: Send + Sync {
     async fn list(&self, parent_id: i64) -> DriverResult<Vec<FileEntry>>;
     async fn download_url(&self, file_id: i64) -> DriverResult<String>;
+    /// 账号容量统计（总容量/已用/可用）
+    async fn capacity(&self) -> DriverResult<CapacityInfo>;
 }
 
 /// 认证抽象：登录流程与文件能力解耦，仅真实网盘驱动需要实现

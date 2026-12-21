@@ -1,0 +1,203 @@
+<template>
+  <div class="cap-panel">
+    <header class="ph">
+      <h2 ref="titleEl" class="ph-title" tabindex="-1">容量详情</h2>
+      <div class="ph-actions">
+        <button
+          type="button"
+          class="icon-btn ghost"
+          :disabled="loading"
+          aria-label="刷新容量"
+          title="刷新容量"
+          @click="refresh"
+        >
+          <svg class="icon" :class="{ spin: loading }" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v4h-4" />
+          </svg>
+        </button>
+        <button
+          v-if="!drawerDocked"
+          type="button"
+          class="icon-btn ghost"
+          aria-label="关闭容量详情"
+          title="关闭"
+          @click="emit('close')"
+        >
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M6.5 6.5l11 11M17.5 6.5l-11 11" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <section class="hero">
+      <p class="hero-num">
+        <span class="num">{{ pct === null ? '—' : pct }}</span>
+        <span v-if="pct !== null" class="unit">%</span>
+      </p>
+      <div
+        v-if="pct !== null"
+        class="meter lg"
+        role="progressbar"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        :aria-valuenow="pct"
+        :aria-valuetext="sentence"
+        aria-label="存储空间使用率"
+      >
+        <i :class="level" :style="{ width: pct + '%' }"></i>
+      </div>
+      <p class="hero-sub">{{ heroSub }}</p>
+    </section>
+
+    <div class="l2 rows">
+      <div class="row">
+        <span class="label">总容量</span>
+        <span class="value">{{ formatBytes(total) }}</span>
+      </div>
+      <div class="row">
+        <span class="label">已用</span>
+        <span class="value">{{ formatBytes(used) }}</span>
+      </div>
+      <div class="row">
+        <span class="label">可用</span>
+        <span class="value">{{ formatBytes(free) }}</span>
+      </div>
+      <!-- 明细域（合计 = 个人云 + 家庭云）；字段缺失时不渲染 -->
+      <div v-if="personal" class="row">
+        <span class="label">个人云</span>
+        <span class="value">{{ bucketUsage(personal) }}</span>
+      </div>
+      <div v-if="family" class="row">
+        <span class="label">家庭云</span>
+        <span class="value">{{ bucketUsage(family) }}</span>
+      </div>
+    </div>
+
+    <p class="updated">更新时间 {{ updatedText }}</p>
+
+    <div v-if="status === 'error'" class="err" role="alert">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 7.5v5.5M12 16.5h.01" />
+      </svg>
+      <span class="err-text">{{ capacityStore.error || '获取容量失败' }}</span>
+      <button type="button" class="ghost sm" :disabled="loading" @click="refresh">重试</button>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { computed, inject, nextTick, onMounted, ref } from 'vue'
+import { capacityStore, ensureCapacity, refreshCapacity, pct, level } from '../store/capacity'
+import { bucketUsage, formatBytes, formatDateTime, usageSentence } from '../utils/format'
+
+const emit = defineEmits(['close'])
+
+// ≥1280 并列停靠时，关闭由 shell 的抽屉开关承担，避免与 header 开关并排重复
+const drawerDocked = inject('drawerDocked', ref(false))
+
+const titleEl = ref(null)
+const status = computed(() => capacityStore.status)
+const loading = computed(() => status.value === 'loading')
+const total = computed(() => (capacityStore.data ? capacityStore.data.total : null))
+const used = computed(() => (capacityStore.data ? capacityStore.data.used : null))
+const free = computed(() => (capacityStore.data ? capacityStore.data.free : null))
+// 明细域：后端合计 = personal + family；family 未开通时字段省略
+const personal = computed(() => capacityStore.data?.personal || null)
+const family = computed(() => capacityStore.data?.family || null)
+const updatedText = computed(() => formatDateTime(capacityStore.data?.updated_at))
+// 与环形 aria-label 同源的完整播报句
+const sentence = computed(() => usageSentence(pct.value, used.value, total.value))
+
+const heroSub = computed(() => {
+  if (pct.value !== null) {
+    return `已用 ${formatBytes(used.value)} / ${formatBytes(total.value)}`
+  }
+  if (status.value === 'loading') return '正在读取容量信息…'
+  if (status.value === 'error') return '容量读取失败'
+  return '容量未知'
+})
+
+function refresh() {
+  if (loading.value) return
+  refreshCapacity()
+}
+
+onMounted(() => {
+  ensureCapacity()
+  // 抽屉打开后焦点落在面板标题
+  nextTick(() => titleEl.value?.focus?.())
+})
+</script>
+
+<style scoped>
+.cap-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px 18px 22px;
+  min-width: 0;
+}
+
+.ph { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ph-title {
+  font-size: 13.5px;
+  font-weight: 620;
+  letter-spacing: 0.01em;
+  outline: none;
+  border-radius: 6px;
+}
+.ph-title:focus-visible { box-shadow: 0 0 0 3px rgba(11, 99, 246, 0.16); }
+.ph-actions { display: flex; align-items: center; gap: 4px; }
+
+.hero { display: flex; flex-direction: column; gap: 10px; }
+.hero-num { display: flex; align-items: baseline; gap: 3px; line-height: 1; }
+.hero-num .num { font-size: 21px; font-weight: 600; letter-spacing: 0.01em; font-variant-numeric: tabular-nums; }
+.hero-num .unit { font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
+.hero .meter.lg { height: 8px; }
+.hero-sub { font-size: 11.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+
+.rows { display: flex; flex-direction: column; }
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 42px;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.row:last-child { border-bottom: none; }
+.label { color: var(--ink-2); flex-shrink: 0; }
+.value { color: var(--ink); font-variant-numeric: tabular-nums; text-align: right; }
+
+.updated { font-size: 11.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+
+.err {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--danger-soft);
+  border: 1px solid rgba(201, 51, 43, 0.16);
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.err-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.err button { flex-shrink: 0; }
+
+.spin { animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+@media (max-width: 640px) {
+  .cap-panel { padding: 14px 14px 20px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin { animation: none; }
+}
+</style>

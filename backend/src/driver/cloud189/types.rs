@@ -197,6 +197,40 @@ pub(super) struct FileItem {
 }
 
 #[derive(Debug, Default, Deserialize)]
+pub(super) struct CapacityInfoResp {
+    #[serde(default = "default_neg_one", deserialize_with = "de_i64")]
+    pub res_code: i64,
+    #[serde(default, rename = "res_message", deserialize_with = "de_string")]
+    pub res_message: String,
+    #[serde(
+        default,
+        rename = "cloudCapacityInfo",
+        deserialize_with = "de_null_default"
+    )]
+    pub cloud_capacity_info: CloudCapacityInfo,
+    #[serde(
+        default,
+        rename = "familyCapacityInfo",
+        deserialize_with = "de_null_default"
+    )]
+    pub family_capacity_info: CloudCapacityInfo,
+    /// 上游给出的账号总容量（个人云 + 家庭云合计）
+    #[serde(default, rename = "totalSize", deserialize_with = "de_i64")]
+    pub total_size: i64,
+}
+
+/// 个人云容量字段：部分账号返回数字、部分返回字符串，统一宽松解析
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct CloudCapacityInfo {
+    #[serde(default, rename = "totalSize", deserialize_with = "de_i64")]
+    pub total_size: i64,
+    #[serde(default, rename = "usedSize", deserialize_with = "de_i64")]
+    pub used_size: i64,
+    #[serde(default, rename = "freeSize", deserialize_with = "de_i64")]
+    pub free_size: i64,
+}
+
+#[derive(Debug, Default, Deserialize)]
 pub(super) struct DownloadUrlResp {
     #[serde(default, rename = "fileDownloadUrl", deserialize_with = "de_string")]
     pub file_download_url: String,

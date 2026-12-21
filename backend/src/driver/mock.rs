@@ -1,5 +1,26 @@
-use super::{DriverResult, FileDriver, FileEntry};
+use super::{CapacityInfo, CapacityScope, DriverResult, FileDriver, FileEntry};
 use async_trait::async_trait;
+use std::collections::HashSet;
+
+/// Mock 总容量：2 TiB（仅示例，用于界面预览）
+const MOCK_TOTAL: i64 = 2 * 1024 * 1024 * 1024 * 1024;
+
+/// 递归汇总示例树中所有文件的体积
+fn used_bytes(parent: i64, seen: &mut HashSet<i64>) -> i64 {
+    if !seen.insert(parent) {
+        return 0;
+    }
+    tree(parent)
+        .iter()
+        .map(|e| {
+            if e.is_dir {
+                used_bytes(e.id, seen)
+            } else {
+                e.size
+            }
+        })
+        .sum()
+}
 
 /// Mock 驱动：内置示例文件树，供 UI 开发与预览；未登录时默认使用。
 pub struct MockDriver;
@@ -135,5 +156,22 @@ impl FileDriver for MockDriver {
         Ok(format!(
             "https://mock.download.local/file/{file_id}（示例直链，登录后由天翼返回真实 CDN 地址）"
         ))
+    }
+
+    async fn capacity(&self) -> DriverResult<CapacityInfo> {
+        let used = used_bytes(-11, &mut HashSet::new());
+        let scope = CapacityScope {
+            total: MOCK_TOTAL,
+            used,
+            free: (MOCK_TOTAL - used).max(0),
+        };
+        Ok(CapacityInfo {
+            total: scope.total,
+            used: scope.used,
+            free: scope.free,
+            updated_at: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+            personal: Some(scope),
+            family: None,
+        })
     }
 }

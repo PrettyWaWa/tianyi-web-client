@@ -46,5 +46,7 @@ export const api = {
   }),
   logout: () => req('/api/auth/logout', { method: 'POST' }),
   listFiles: (parentId) => req(`/api/files?parent_id=${parentId}`),
-  downloadUrl: (id) => req(`/api/files/download/${id}`)
+  downloadUrl: (id) => req(`/api/files/download/${id}`),
+  // 云盘容量：{ total, used, free, updated_at }（单位字节；未登录返回 401 JSON error）
+  capacity: () => req('/api/capacity')
 }

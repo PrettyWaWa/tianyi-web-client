@@ -48,7 +48,7 @@ impl From<DriverError> for ApiError {
             DriverError::AuthRequired => Self::new(
                 StatusCode::UNAUTHORIZED,
                 "AUTH_REQUIRED",
-                "未登录或登录已过期，请先在设置页完成登录",
+                "未登录或登录已过期，请重新登录",
             ),
             DriverError::SessionExpired(m) => {
                 Self::new(StatusCode::UNAUTHORIZED, "SESSION_EXPIRED", m)

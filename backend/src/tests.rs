@@ -159,6 +159,30 @@ async fn download_url_returns_mock_link() {
     assert!(v["url"].as_str().unwrap().contains("/file/201"));
 }
 
+#[tokio::test]
+async fn capacity_returns_mock_summary() {
+    let f = Fixture::new("mock");
+    let (status, _, body) = send(&f.app, req_get("/api/capacity")).await;
+    assert_eq!(status, StatusCode::OK);
+    let v = body_json(&body);
+    let total = v["total"].as_i64().unwrap();
+    let used = v["used"].as_i64().unwrap();
+    let free = v["free"].as_i64().unwrap();
+    assert_eq!(total, 2 * 1024 * 1024 * 1024 * 1024);
+    // 示例树内所有文件体积之和，与列表数据保持自洽
+    assert_eq!(used, 9_055_134_644);
+    assert_eq!(used + free, total);
+    assert!(!v["updated_at"].as_str().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn capacity_requires_login_without_mock() {
+    let f = Fixture::new("auto");
+    let (status, _, body) = send(&f.app, req_get("/api/capacity")).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(error_code(&body), "AUTH_REQUIRED");
+}
+
 // ---------- 认证接口 ----------
 
 #[tokio::test]
@@ -174,6 +198,27 @@ async fn auth_status_before_login_uses_mock() {
     assert_eq!(v["driver_transport"], "内置示例数据（无需登录）");
     assert_eq!(v["login_storage"], "无需登录态（不落盘）");
     assert_eq!(v["backend_url"], "http://127.0.0.1:8090");
+}
+
+#[tokio::test]
+async fn auto_driver_requires_login_instead_of_mock_data() {
+    let f = Fixture::new("auto");
+    let (status, _, body) = send(&f.app, req_get("/api/auth/status")).await;
+    assert_eq!(status, StatusCode::OK);
+    let v = body_json(&body);
+    assert_eq!(v["logged_in"], false);
+    assert_eq!(v["driver"], "cloud189");
+    assert_eq!(v["driver_name"], "天翼云盘 189CloudPC");
+    assert!(v["message"].as_str().unwrap().contains("未登录"));
+
+    // 未登录时不回退示例数据，直接 401
+    let (status, _, body) = send(&f.app, req_get("/api/files")).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(error_code(&body), "AUTH_REQUIRED");
+
+    let (status, _, body) = send(&f.app, req_get("/api/files/download/201")).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(error_code(&body), "AUTH_REQUIRED");
 }
 
 #[tokio::test]

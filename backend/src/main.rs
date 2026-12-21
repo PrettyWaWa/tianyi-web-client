@@ -17,7 +17,9 @@ use axum::{Json, Router};
 use config::AppConfig;
 use driver::cloud189::Cloud189Driver;
 use driver::mock::MockDriver;
-use driver::{AuthProvider, AuthStatus, FileDriver, FileEntry, LoginStep, QrLogin, QrPoll};
+use driver::{
+    AuthProvider, AuthStatus, CapacityInfo, FileDriver, FileEntry, LoginStep, QrLogin, QrPoll,
+};
 use error::ApiError;
 use rust_embed::RustEmbed;
 use session::SessionStore;
@@ -44,14 +46,10 @@ struct AppState {
 }
 
 impl AppState {
-    /// auto：已登录 → cloud189，未登录 → mock；其余按配置强制指定
+    /// auto / cloud189：始终使用天翼云盘真实驱动（未登录时返回 401，由前端停在登录页）；
+    /// 仅显式配置 mock 时才使用内置示例数据（测试与显式调试用）
     fn use_cloud189(&self) -> bool {
-        let logged = self.store.read().unwrap().session.is_some();
-        match self.cfg.driver.as_str() {
-            "mock" => false,
-            "cloud189" => true,
-            _ => logged,
-        }
+        self.cfg.driver != "mock"
     }
 
     fn active(&self) -> Arc<dyn FileDriver> {
@@ -160,6 +158,7 @@ fn build_app(state: AppState) -> Router {
         .route("/api/auth/logout", post(logout))
         .route("/api/files", get(list_files))
         .route("/api/files/download/{id}", get(download_url))
+        .route("/api/capacity", get(capacity))
         .route("/api/upload/session", post(upload_session))
         .with_state(state)
         .fallback(static_handler)
@@ -328,6 +327,14 @@ async fn download_url(
     let url = st.active().download_url(id).await?;
     info!(file_id = id, driver, "获取下载直链成功");
     Ok(Json(serde_json::json!({ "url": url })))
+}
+
+// ---------- 容量 ----------
+
+async fn capacity(State(st): State<AppState>) -> Result<Json<CapacityInfo>, ApiError> {
+    let info = st.active().capacity().await?;
+    debug!(total = info.total, used = info.used, "容量统计获取成功");
+    Ok(Json(info))
 }
 
 // ---------- 上传（M2 占位） ----------

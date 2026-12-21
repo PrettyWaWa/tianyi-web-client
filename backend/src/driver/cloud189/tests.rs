@@ -1,5 +1,5 @@
 //! 驱动层单元测试：纯函数、强类型响应解析、分页累积器、登录状态机前置校验（不触网）
-use super::api::ListAccumulator;
+use super::api::{combine_capacity, ListAccumulator};
 use super::types::*;
 use super::util::*;
 use super::Cloud189Driver;
@@ -305,6 +305,60 @@ fn accumulator_continues_only_when_page_is_full_and_has_new_items() {
     // 同样 3 条且全部重复 → 不再翻页
     assert!(!acc.apply(&full, 3));
     assert_eq!(acc.finish().len(), 3);
+}
+
+// ---------- 容量合并 ----------
+
+#[test]
+fn capacity_combines_personal_and_family_scopes() {
+    // 真实响应形状：个人云约 4T + 家庭云 4T，顶层 totalSize 为两者之和（约 8T）
+    let resp: CapacityInfoResp = serde_json::from_value(json!({
+        "account": "177****3503@189.cn",
+        "res_code": 0,
+        "res_message": "成功",
+        "totalSize": 8_812_554_616_832i64,
+        "cloudCapacityInfo": {
+            "freeSize": 3_914_918_236_287i64,
+            "mail189UsedSize": 0,
+            "totalSize": 4_414_508_105_728i64,
+            "usedSize": 499_589_869_441i64
+        },
+        "familyCapacityInfo": {
+            "freeSize": 2_080_920_771_634i64,
+            "totalSize": 4_398_046_511_104i64,
+            "usedSize": 2_317_125_739_470i64
+        }
+    }))
+    .unwrap();
+    let info = combine_capacity(&resp, "2026-12-21 15:40:00".into());
+    assert_eq!(info.total, 8_812_554_616_832);
+    assert_eq!(info.used, 2_816_715_608_911);
+    assert_eq!(info.free, 5_995_839_007_921);
+    assert_eq!(info.used + info.free, info.total);
+    let p = info.personal.unwrap();
+    assert_eq!(p.total, 4_414_508_105_728);
+    assert_eq!(p.used, 499_589_869_441);
+    let f = info.family.unwrap();
+    assert_eq!(f.total, 4_398_046_511_104);
+    assert_eq!(f.used, 2_317_125_739_470);
+}
+
+#[test]
+fn capacity_without_family_scope_uses_personal_only() {
+    // 未开通家庭云：familyCapacityInfo 为 null/缺失时不参与合计，freeSize 缺失按 total-used 补齐
+    let resp: CapacityInfoResp = serde_json::from_value(json!({
+        "res_code": 0,
+        "res_message": "成功",
+        "cloudCapacityInfo": { "totalSize": "1073741824", "usedSize": 268435456 },
+        "familyCapacityInfo": null
+    }))
+    .unwrap();
+    let info = combine_capacity(&resp, "2026-12-21 15:40:00".into());
+    assert_eq!(info.total, 1_073_741_824);
+    assert_eq!(info.used, 268_435_456);
+    assert_eq!(info.free, 805_306_368);
+    assert!(info.personal.is_some());
+    assert!(info.family.is_none());
 }
 
 // ---------- 登录状态机前置校验（不触网）----------

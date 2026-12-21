@@ -1,14 +1,33 @@
-/* 全局样式：全视口透明布局 + 超透明玻璃效果（对齐 EasyFile 风格） */
+/* 设计基调：浅色雾银玻璃（Liquid Glass 思路）+ 天翼蓝单一强调色 */
 :root {
-  --glass-bg: rgba(255, 255, 255, 0.10);
-  --glass-bg-strong: rgba(255, 255, 255, 0.16);
-  --glass-border: rgba(255, 255, 255, 0.22);
+  --ink: #0e1f38;
+  --ink-2: rgba(14, 31, 56, 0.64);
+  --ink-3: rgba(14, 31, 56, 0.44);
+  --fg: var(--ink);
+  --fg-dim: var(--ink-2);
+
+  --accent: #0b63f6;
+  --accent-strong: #0a53d0;
+  --accent-soft: rgba(11, 99, 246, 0.1);
+  --accent-soft-2: rgba(11, 99, 246, 0.16);
+
+  --ok: #12805c;
+  --warn: #b45309;
+  --danger: #c9332b;
+  --danger-soft: rgba(201, 51, 43, 0.1);
+
+  --line: rgba(14, 31, 56, 0.09);
+  --line-2: rgba(14, 31, 56, 0.14);
+  --glass-bg: rgba(255, 255, 255, 0.56);
+  --glass-brd: rgba(255, 255, 255, 0.68);
   --glass-radius: 18px;
-  --fg: rgba(255, 255, 255, 0.92);
-  --fg-dim: rgba(255, 255, 255, 0.55);
-  --accent: #4ea1ff;
-  --accent-soft: rgba(78, 161, 255, 0.28);
-  --danger: #ff6a6a;
+  --shadow-window: 0 30px 80px rgba(24, 44, 84, 0.22), 0 2px 8px rgba(24, 44, 84, 0.06);
+
+  /* 动效：150ms 交互 / 220ms 布局 / 240ms 抽屉，统一无弹性 */
+  --dur-1: 150ms;
+  --dur-2: 220ms;
+  --dur-3: 240ms;
+  --ease: cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -20,57 +39,186 @@ html, body, #app {
 }
 
 body {
-  font-family: -apple-system, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif;
-  color: var(--fg);
-  /* 全局壁纸：背景全局可见，内容层保持超透明 */
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
+    "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  /* 壁纸：清晨天光，冷蓝与暖光过渡，全局可见 */
   background:
-    linear-gradient(135deg, rgba(10, 18, 40, 0.35), rgba(6, 10, 24, 0.55)),
-    radial-gradient(1200px 800px at 15% 20%, #2b4a8a 0%, transparent 55%),
-    radial-gradient(1000px 700px at 85% 75%, #6a3a8a 0%, transparent 55%),
-    linear-gradient(160deg, #0a1228 0%, #1a1030 100%);
+    radial-gradient(1100px 700px at 84% -6%, rgba(255, 211, 166, 0.78) 0%, rgba(255, 211, 166, 0) 58%),
+    radial-gradient(900px 760px at -8% 104%, rgba(96, 160, 255, 0.55) 0%, rgba(96, 160, 255, 0) 60%),
+    radial-gradient(680px 520px at 38% 20%, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0) 62%),
+    linear-gradient(152deg, #d9e6f8 0%, #c8d9f0 42%, #b9cde9 70%, #a8bfdf 100%);
   background-attachment: fixed;
 }
 
+/* 轻微颗粒，压住渐变的塑料感 */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0.05;
+  mix-blend-mode: multiply;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='0.6'/%3E%3C/svg%3E");
+}
+
+#app { position: relative; z-index: 1; }
+
+/* 液体玻璃容器：顶部高光 + 柔和投影 */
 .glass {
-  background: var(--glass-bg);
-  border: 1px solid var(--glass-border);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0.44));
+  border: 1px solid var(--glass-brd);
   border-radius: var(--glass-radius);
-  backdrop-filter: blur(28px) saturate(1.4);
-  -webkit-backdrop-filter: blur(28px) saturate(1.4);
+  box-shadow: var(--shadow-window), inset 0 1px 0 rgba(255, 255, 255, 0.75);
+  backdrop-filter: blur(32px) saturate(1.5);
+  -webkit-backdrop-filter: blur(32px) saturate(1.5);
 }
 
 button {
   font-family: inherit;
-  color: var(--fg);
-  background: var(--glass-bg-strong);
-  border: 1px solid var(--glass-border);
-  border-radius: 10px;
-  padding: 7px 14px;
   font-size: 13px;
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.55);
+  border: 1px solid var(--line-2);
+  border-radius: 9px;
+  padding: 7px 12px;
   cursor: pointer;
-  transition: background 0.15s;
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  white-space: nowrap;
+  transition: background 0.15s, border-color 0.15s, color 0.15s, box-shadow 0.15s;
 }
-button:hover { background: var(--accent-soft); }
-button.primary { background: var(--accent-soft); border-color: rgba(78,161,255,0.5); }
-button:disabled { opacity: 0.45; cursor: default; }
+button:hover { background: #fff; border-color: rgba(14, 31, 56, 0.24); }
+button.primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: #fff;
+  font-weight: 550;
+  box-shadow: 0 6px 16px rgba(11, 99, 246, 0.24);
+}
+button.primary:hover { background: var(--accent-strong); }
+button.ghost { background: transparent; border-color: transparent; color: var(--ink-2); }
+button.ghost:hover { background: rgba(255, 255, 255, 0.55); color: var(--ink); }
+button.danger { color: var(--danger); background: var(--danger-soft); border-color: rgba(201, 51, 43, 0.18); }
+button.danger:hover { background: rgba(201, 51, 43, 0.16); border-color: rgba(201, 51, 43, 0.28); }
+button:disabled { opacity: 0.42; cursor: not-allowed; box-shadow: none; }
+button:disabled:hover { background: rgba(255, 255, 255, 0.55); border-color: var(--line-2); }
+button.primary:disabled:hover { background: var(--accent); }
 
-input, textarea {
+input {
+  width: 100%;
   font-family: inherit;
-  color: var(--fg);
-  background: rgba(255,255,255,0.08);
-  border: 1px solid var(--glass-border);
-  border-radius: 10px;
-  padding: 8px 12px;
-  font-size: 13px;
+  font-size: 13.5px;
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.62);
+  border: 1px solid var(--line-2);
+  border-radius: 9px;
+  padding: 9px 12px;
   outline: none;
+  transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
 }
-input:focus { border-color: var(--accent); }
+input::placeholder { color: var(--ink-3); }
+input:hover { border-color: rgba(14, 31, 56, 0.22); }
+input:focus {
+  background: #fff;
+  border-color: rgba(11, 99, 246, 0.55);
+  box-shadow: 0 0 0 3px rgba(11, 99, 246, 0.12);
+}
 
-::-webkit-scrollbar { width: 8px; height: 8px; }
-::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.18); border-radius: 4px; }
+button:focus-visible { outline: 2px solid rgba(11, 99, 246, 0.4); outline-offset: 2px; }
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb {
+  background: rgba(14, 31, 56, 0.16);
+  border-radius: 8px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover { background: rgba(14, 31, 56, 0.28); background-clip: content-box; }
 ::-webkit-scrollbar-track { background: transparent; }
 
-svg.icon { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+svg.icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ---------- 视图宿主：所有 view 根节点使用 .page-body（页面标题由 shell header 提供） ---------- */
+.page-body {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
+  overflow-y: auto;
+  padding: 22px 26px 24px;
+}
+
+/* ---------- 玻璃层级 ---------- */
+/* L2 内嵌容器：白 .42 + 1px line，不加 backdrop-filter（禁止 L1 内再叠 L1） */
+.l2 {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.42);
+  overflow: hidden;
+}
+
+/* ---------- 通用小控件 ---------- */
+button.sm {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 9px;
+  font-size: 12px;
+  gap: 5px;
+}
+button.icon-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 9px;
+}
+button.icon-btn.ghost:hover { border-color: transparent; }
+
+/* 进度条：轨道 rgba(14,31,56,.09)，填充按 usageLevel 着色 */
+.meter {
+  display: block;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(14, 31, 56, 0.09);
+  overflow: hidden;
+}
+.meter > i {
+  display: block;
+  height: 100%;
+  min-width: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width var(--dur-3, 240ms) cubic-bezier(0.4, 0, 0.2, 1), background var(--dur-1, 150ms);
+}
+.meter > i.warn { background: #b45309; }
+.meter > i.danger { background: #c9332b; }
+
+@media (max-width: 768px) {
+  .page-body { padding: 18px 16px 20px; }
+}
+
+/* 触摸设备：交互目标 >= 44 / >= 36 */
+@media (pointer: coarse) {
+  button.icon-btn { width: 44px; height: 44px; }
+  button.sm { height: 36px; padding: 0 14px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  .meter > i { transition: none !important; }
+}

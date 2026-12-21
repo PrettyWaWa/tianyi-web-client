@@ -12,7 +12,7 @@ pub struct AppConfig {
     pub version: u32,
     #[serde(default = "default_port")]
     pub port: u16,
-    /// auto: 已登录用 cloud189，否则用 mock（便于 UI 开发预览）
+    /// auto / cloud189：始终使用天翼云盘真实驱动；mock 仅用于测试或显式调试
     #[serde(default = "default_driver")]
     pub driver: String,
 }
