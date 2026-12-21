@@ -56,6 +56,7 @@ impl Fixture {
             mock: Arc::new(MockDriver::new()),
             c189: c189.clone(),
             auth: c189,
+            uploads: Arc::new(UploadRegistry::new()),
         };
         Self {
             app: build_app(state),
@@ -397,15 +398,172 @@ async fn logout_succeeds_without_session() {
     assert_eq!(body_json(&body), json!({ "ok": true }));
 }
 
-// ---------- 占位接口、未知路由与静态托管 ----------
+// ---------- 上传会话接口（M2）----------
+
+const MD5_OK: &str = "FE89F5ACA7BA70935B54A7E78C6BE8B8";
 
 #[tokio::test]
-async fn upload_placeholder_unknown_api_and_wrong_method() {
+async fn upload_session_creates_session_for_new_file() {
     let f = Fixture::new("mock");
 
+    let body = json!({
+        "parent_id": "-11",
+        "file_name": "新文件.txt",
+        "file_size": 3900,
+        "md5": MD5_OK.to_lowercase()
+    })
+    .to_string();
+    let (status, _, body) = send(&f.app, req_post_json("/api/upload/session", &body)).await;
+    assert_eq!(status, StatusCode::OK);
+    let v = body_json(&body);
+    assert_eq!(v["status"], "uploading");
+    assert_eq!(v["scope"], "personal");
+    assert_eq!(v["file_name"], "新文件.txt");
+    assert_eq!(v["file_size"], 3900);
+    // 小文件同样使用 10 MiB 分片、共 1 片
+    assert_eq!(v["slice_size"], 10 * 1024 * 1024);
+    assert_eq!(v["slice_count"], 1);
+    assert_eq!(v["expires_in"], 7200);
+    assert!(v["session_id"].as_str().is_some_and(|s| !s.is_empty()));
+    assert!(v["upload_file_id"]
+        .as_str()
+        .is_some_and(|s| s.starts_with("mock-upload-")));
+    assert!(v.get("file").is_none());
+}
+
+#[tokio::test]
+async fn upload_session_rapid_done_when_same_file_exists() {
+    let f = Fixture::new("mock");
+
+    // 目标目录已有同名同大小文件：mock 视为云端已有相同数据，秒传直接完成
+    let body = json!({
+        "parent_id": "-11",
+        "file_name": "项目需求说明书 v3.1.pdf",
+        "file_size": 2_483_712u64,
+        "md5": MD5_OK
+    })
+    .to_string();
+    let (status, _, body) = send(&f.app, req_post_json("/api/upload/session", &body)).await;
+    assert_eq!(status, StatusCode::OK);
+    let v = body_json(&body);
+    assert_eq!(v["status"], "done");
+    assert!(v.get("session_id").is_none());
+    assert!(v.get("expires_in").is_none());
+    assert_eq!(v["file"]["id"], "201");
+    assert_eq!(v["file"]["name"], "项目需求说明书 v3.1.pdf");
+    assert_eq!(v["file"]["is_dir"], false);
+    assert_eq!(v["file"]["size"], 2_483_712);
+}
+
+#[tokio::test]
+async fn upload_session_supports_family_scope_and_multipart() {
+    let f = Fixture::new("mock");
+
+    // 家庭云根目录为空串；约 7.7 GiB 的文件按 10 MiB 切片共 786 片
+    let body = json!({
+        "scope": "family",
+        "parent_id": "",
+        "file_name": "家庭视频.mp4",
+        "file_size": 8_241_254_400i64,
+        "md5": MD5_OK,
+        "slice_md5": "0123456789ABCDEF0123456789ABCDEF"
+    })
+    .to_string();
+    let (status, _, body) = send(&f.app, req_post_json("/api/upload/session", &body)).await;
+    assert_eq!(status, StatusCode::OK);
+    let v = body_json(&body);
+    assert_eq!(v["status"], "uploading");
+    assert_eq!(v["scope"], "family");
+    assert_eq!(v["slice_size"], 10 * 1024 * 1024);
+    assert_eq!(v["slice_count"], 786);
+}
+
+#[tokio::test]
+async fn upload_session_rejects_invalid_input() {
+    let f = Fixture::new("mock");
+    let cases: Vec<(Value, &str)> = vec![
+        (
+            json!({"parent_id": "-11", "file_name": "", "file_size": 10, "md5": MD5_OK}),
+            "不能为空",
+        ),
+        (
+            json!({"parent_id": "-11", "file_name": "a/b.txt", "file_size": 10, "md5": MD5_OK}),
+            "不能包含",
+        ),
+        (
+            json!({"parent_id": "-11", "file_name": "a.txt", "file_size": 0, "md5": MD5_OK}),
+            "大于 0",
+        ),
+        (
+            json!({"parent_id": "-11", "file_name": "a.txt", "file_size": 10, "md5": "xyz"}),
+            "32 位十六进制",
+        ),
+        (
+            json!({"parent_id": "-11", "file_name": "a.txt", "file_size": 10, "md5": MD5_OK, "slice_md5": "123"}),
+            "32 位十六进制",
+        ),
+        // 超过单个分片但未给分片摘要
+        (
+            json!({"parent_id": "-11", "file_name": "big.bin", "file_size": 11 * 1024 * 1024i64, "md5": MD5_OK}),
+            "slice_md5",
+        ),
+        // 个人云目录 ID 必须为整数
+        (
+            json!({"parent_id": "abc", "file_name": "a.txt", "file_size": 10, "md5": MD5_OK}),
+            "必须为整数",
+        ),
+    ];
+    for (payload, needle) in cases {
+        let (status, _, body) = send(
+            &f.app,
+            req_post_json("/api/upload/session", &payload.to_string()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{payload}");
+        assert_eq!(error_code(&body), "INVALID_INPUT", "{payload}");
+        let msg = body_json(&body)["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        assert!(msg.contains(needle), "{payload} -> {msg}");
+    }
+
+    // 空请求体 / 缺少必填字段
     let (status, _, body) = send(&f.app, req_post_json("/api/upload/session", "")).await;
-    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
-    assert_eq!(error_code(&body), "NOT_IMPLEMENTED");
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(error_code(&body), "INVALID_INPUT");
+    let (status, _, _) = send(
+        &f.app,
+        req_post_json(
+            "/api/upload/session",
+            &json!({"parent_id": "-11", "file_name": "a.txt"}).to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // 目标目录不存在（mock 校验）
+    let (status, _, body) = send(
+        &f.app,
+        req_post_json(
+            "/api/upload/session",
+            &json!({"parent_id": "999999", "file_name": "a.txt", "file_size": 10, "md5": MD5_OK})
+                .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body_json(&body)["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("目标目录不存在"));
+}
+
+// ---------- 未知路由与静态托管 ----------
+
+#[tokio::test]
+async fn unknown_api_and_wrong_method() {
+    let f = Fixture::new("mock");
 
     let (status, _, body) = send(&f.app, req_get("/api/not-exist")).await;
     assert_eq!(status, StatusCode::NOT_FOUND);

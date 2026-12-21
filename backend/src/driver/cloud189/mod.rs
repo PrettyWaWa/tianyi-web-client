@@ -43,6 +43,8 @@ const VERSION: &str = "7.2.4.0";
 const WEB_URL: &str = "https://cloud.189.cn";
 const AUTH_URL: &str = "https://open.e.189.cn";
 const API_URL: &str = "https://api.cloud.189.cn";
+/// 上传接口独立域名：参数加密 + 签名后以 `params` 查询参数传给上游
+const UPLOAD_URL: &str = "https://upload.cloud.189.cn";
 const RETURN_URL: &str = "https://m.cloud.189.cn/zhuanti/2020/loginErrorPc/index.html";
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0 Safari/537.36";
 

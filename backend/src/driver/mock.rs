@@ -1,6 +1,6 @@
 use super::{
     CapacityInfo, CapacityScope, DriverError, DriverResult, FileDriver, FileEntry, FileOpItem,
-    FileScope, TransferAction,
+    FileScope, TransferAction, UploadInit, UploadInitRequest,
 };
 use async_trait::async_trait;
 use std::collections::HashSet;
@@ -475,6 +475,31 @@ impl FileDriver for MockDriver {
             }
         }
         Ok(())
+    }
+
+    async fn upload_init(&self, req: &UploadInitRequest) -> DriverResult<UploadInit> {
+        let list = self.space(req.scope).lock().unwrap();
+        if req.parent_id != root_of(req.scope)
+            && !list.iter().any(|e| e.id == req.parent_id && e.is_dir)
+        {
+            return Err(DriverError::InvalidInput("目标目录不存在".into()));
+        }
+        // Mock 秒传语义：目标目录已有同名同大小文件时，视为云端已有相同数据，直接完成
+        if let Some(existing) = list.iter().find(|e| {
+            !e.is_dir
+                && e.parent_id == req.parent_id
+                && e.name == req.file_name
+                && e.size == req.file_size
+        }) {
+            return Ok(UploadInit {
+                upload_file_id: format!("mock-upload-{}", self.new_id()),
+                file: Some(existing.clone()),
+            });
+        }
+        Ok(UploadInit {
+            upload_file_id: format!("mock-upload-{}", self.new_id()),
+            file: None,
+        })
     }
 
     async fn capacity(&self) -> DriverResult<CapacityInfo> {

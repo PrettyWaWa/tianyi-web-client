@@ -2,6 +2,7 @@ mod config;
 mod driver;
 mod error;
 mod session;
+mod upload;
 
 #[cfg(test)]
 mod tests;
@@ -18,8 +19,9 @@ use config::AppConfig;
 use driver::cloud189::Cloud189Driver;
 use driver::mock::MockDriver;
 use driver::{
-    AuthProvider, AuthStatus, CapacityInfo, FileDriver, FileEntry, FileOpItem, FileScope,
-    LoginStep, QrLogin, QrPoll, TransferAction,
+    upload_slice_count, upload_slice_size, AuthProvider, AuthStatus, CapacityInfo, FileDriver,
+    FileEntry, FileOpItem, FileScope, LoginStep, QrLogin, QrPoll, TransferAction,
+    UploadInitRequest,
 };
 use error::ApiError;
 use rust_embed::RustEmbed;
@@ -28,6 +30,8 @@ use std::sync::{Arc, RwLock};
 use std::time::Instant;
 use tracing::{debug, error, info, warn};
 use tracing_subscriber::EnvFilter;
+use upload::{UploadRegistry, UploadSession, SESSION_TTL};
+use uuid::Uuid;
 
 /// 数据文件路径：启动装配与状态接口展示共用，避免提示与实际不一致
 const SESSION_PATH: &str = "data/session.json";
@@ -44,6 +48,7 @@ struct AppState {
     mock: Arc<dyn FileDriver>,
     c189: Arc<dyn FileDriver>,
     auth: Arc<dyn AuthProvider>,
+    uploads: Arc<UploadRegistry>,
 }
 
 impl AppState {
@@ -100,6 +105,7 @@ async fn main() {
         mock: Arc::new(MockDriver::new()),
         c189: c189.clone(),
         auth: c189,
+        uploads: Arc::new(UploadRegistry::new()),
     };
 
     let port = cfg.port;
@@ -567,12 +573,152 @@ async fn capacity(State(st): State<AppState>) -> Result<Json<CapacityInfo>, ApiE
     Ok(Json(info))
 }
 
-// ---------- 上传（M2 占位） ----------
+// ---------- 上传（M2：创建会话 + 秒传探测） ----------
 
-async fn upload_session() -> Result<Json<serde_json::Value>, ApiError> {
-    Err(ApiError::not_implemented(
-        "直传上传将在 M2 实现：createUploadFile 会话 + 浏览器分片直传 + MD5 秒传",
-    ))
+#[derive(serde::Deserialize)]
+struct UploadSessionReq {
+    #[serde(default)]
+    scope: FileScope,
+    /// 目标目录 ID（个人云根 `-11`，家庭云根为空串）
+    parent_id: String,
+    file_name: String,
+    file_size: i64,
+    /// 整个文件的 MD5（32 位 hex，大小写不敏感）
+    #[serde(default)]
+    md5: String,
+    /// 分片摘要：文件超过单个分片时必填（各分片 MD5 以 `\n` 连接的 MD5）；
+    /// 不超过单个分片时可省略，默认等于 `md5`
+    #[serde(default)]
+    slice_md5: String,
+    /// 同名文件是否覆盖，默认 false
+    #[serde(default)]
+    overwrite: bool,
+}
+
+#[derive(serde::Serialize)]
+struct UploadSessionResp {
+    /// uploading：会话已创建，等待上传分片；done：秒传命中，文件已创建
+    status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    session_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    upload_file_id: Option<String>,
+    scope: FileScope,
+    file_name: String,
+    file_size: i64,
+    slice_size: i64,
+    slice_count: u32,
+    /// 会话有效期（秒），仅 uploading 时返回
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expires_in: Option<u64>,
+    /// 秒传命中时返回的新文件条目
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file: Option<FileEntry>,
+}
+
+fn normalize_md5(raw: &str, what: &str) -> Result<String, ApiError> {
+    let v = raw.trim();
+    if v.len() != 32 || !v.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(ApiError::invalid_input(format!(
+            "{what} 必须为 32 位十六进制字符串"
+        )));
+    }
+    Ok(v.to_ascii_uppercase())
+}
+
+async fn upload_session(
+    State(st): State<AppState>,
+    payload: Result<Json<UploadSessionReq>, JsonRejection>,
+) -> Result<Json<UploadSessionResp>, ApiError> {
+    let Json(body) = payload
+        .map_err(|e| ApiError::invalid_input(format!("请求体格式错误：{}", e.body_text())))?;
+    let scope = body.scope;
+    validate_dir_id(scope, &body.parent_id, "目标目录 ID")?;
+    let file_name = validate_entry_name(&body.file_name, "文件名")?;
+    if body.file_size <= 0 {
+        return Err(ApiError::invalid_input(
+            "文件大小必须大于 0（天翼云盘不支持上传空文件）",
+        ));
+    }
+    let md5 = normalize_md5(&body.md5, "文件 MD5")?;
+    let slice_size = upload_slice_size(body.file_size);
+    let slice_count = upload_slice_count(body.file_size, slice_size);
+    let slice_md5 = if body.slice_md5.trim().is_empty() {
+        if slice_count > 1 {
+            return Err(ApiError::invalid_input(format!(
+                "文件超过单个分片（{} MiB），需提供分片摘要 slice_md5",
+                slice_size / (1024 * 1024)
+            )));
+        }
+        md5.clone()
+    } else {
+        normalize_md5(&body.slice_md5, "分片摘要 slice_md5")?
+    };
+
+    let init_req = UploadInitRequest {
+        scope,
+        parent_id: body.parent_id.clone(),
+        file_name: file_name.clone(),
+        file_size: body.file_size,
+        md5: md5.clone(),
+        slice_md5: slice_md5.clone(),
+        slice_size,
+        overwrite: body.overwrite,
+    };
+    let init = st.active().upload_init(&init_req).await?;
+
+    // 秒传命中：上游已直接提交完成，无需保留会话
+    if let Some(file) = init.file {
+        info!(%scope, file_size = body.file_size, file_id = %file.id, "秒传完成");
+        return Ok(Json(UploadSessionResp {
+            status: "done",
+            session_id: None,
+            upload_file_id: None,
+            scope,
+            file_name,
+            file_size: body.file_size,
+            slice_size,
+            slice_count,
+            expires_in: None,
+            file: Some(file),
+        }));
+    }
+
+    let session_id = Uuid::new_v4().to_string();
+    st.uploads.insert(UploadSession {
+        id: session_id.clone(),
+        scope,
+        parent_id: body.parent_id,
+        file_name: file_name.clone(),
+        file_size: body.file_size,
+        slice_size,
+        slice_count,
+        upload_file_id: init.upload_file_id.clone(),
+        md5,
+        slice_md5,
+        overwrite: body.overwrite,
+        created_at: Instant::now(),
+    });
+    info!(
+        %scope,
+        file_size = body.file_size,
+        slice_size,
+        slice_count,
+        session_id,
+        "上传会话已创建"
+    );
+    Ok(Json(UploadSessionResp {
+        status: "uploading",
+        session_id: Some(session_id),
+        upload_file_id: Some(init.upload_file_id),
+        scope,
+        file_name,
+        file_size: body.file_size,
+        slice_size,
+        slice_count,
+        expires_in: Some(SESSION_TTL.as_secs()),
+        file: None,
+    }))
 }
 
 // ---------- 前端静态资源 ----------

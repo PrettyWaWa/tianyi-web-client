@@ -40,6 +40,62 @@ pub struct FileOpItem {
     pub is_dir: bool,
 }
 
+/// 上传分片大小（校准自 OpenList CASSliceSize / 189 partSize）。
+///
+/// 上游要求 `sliceSize` 必须是固定的分片粒度，且不能等于文件大小
+/// （小文件同样取 10 MiB，而不是 `min(fileSize, 10MiB)`）。
+pub fn upload_slice_size(file_size: i64) -> i64 {
+    const DEFAULT: i64 = 10 * 1024 * 1024;
+    if file_size > DEFAULT * 2 * 999 {
+        // 超大文件：保证分片数不超过约 1999，至少 5 倍粒度（50 MiB）
+        let parts = ((file_size as f64 / 1999.0) / DEFAULT as f64).ceil();
+        let multiplier = (parts as i64).max(5);
+        multiplier * DEFAULT
+    } else if file_size > DEFAULT * 999 {
+        DEFAULT * 2
+    } else {
+        DEFAULT
+    }
+}
+
+/// 分片数：文件不超过单个分片时只有 1 片，否则向上取整
+pub fn upload_slice_count(file_size: i64, slice_size: i64) -> u32 {
+    if file_size <= 0 || slice_size <= 0 {
+        return 0;
+    }
+    if file_size <= slice_size {
+        1
+    } else {
+        ((file_size + slice_size - 1) / slice_size) as u32
+    }
+}
+
+/// 上传会话初始化入参（路由层完成校验与分片计算后传入驱动）
+#[derive(Debug, Clone)]
+pub struct UploadInitRequest {
+    pub scope: FileScope,
+    /// 目标目录 ID（个人云根 `-11`，家庭云根为空串）
+    pub parent_id: String,
+    pub file_name: String,
+    pub file_size: i64,
+    /// 整个文件的 MD5（32 位大写 hex）
+    pub md5: String,
+    /// 分片摘要：文件超过单个分片时为各分片 MD5 以 `\n` 连接的 MD5，否则等于 `md5`
+    pub slice_md5: String,
+    pub slice_size: i64,
+    /// 同名文件是否覆盖（上游 opertype 3）还是保留（opertype 1）
+    pub overwrite: bool,
+}
+
+/// 上传会话初始化结果
+#[derive(Debug, Clone)]
+pub struct UploadInit {
+    /// 上游上传会话 ID：后续取分片地址 / 提交都要带
+    pub upload_file_id: String,
+    /// 秒传命中并已直接提交完成的新文件；未命中为 None
+    pub file: Option<FileEntry>,
+}
+
 /// 移动到 / 复制到
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -208,6 +264,8 @@ pub trait FileDriver: Send + Sync {
     ) -> DriverResult<()>;
     /// 账号容量统计（总容量/已用/可用）
     async fn capacity(&self) -> DriverResult<CapacityInfo>;
+    /// 初始化上传会话（含秒传探测：命中时直接提交并返回文件）
+    async fn upload_init(&self, req: &UploadInitRequest) -> DriverResult<UploadInit>;
 }
 
 /// 认证抽象：登录流程与文件能力解耦，仅真实网盘驱动需要实现

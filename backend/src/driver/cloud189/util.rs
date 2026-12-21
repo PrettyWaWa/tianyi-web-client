@@ -1,6 +1,9 @@
 //! 纯函数与小工具：HTTP 客户端、签名、参数提取、URL 规范化
 use super::super::{DriverError, DriverResult};
 use super::{CONNECT_TIMEOUT, REQUEST_TIMEOUT, UA, VERSION};
+use aes::cipher::generic_array::GenericArray;
+use aes::cipher::{BlockEncrypt, KeyInit};
+use aes::Aes128;
 use hmac::{Hmac, Mac};
 use rand::Rng;
 use rand_core::OsRng;
@@ -58,7 +61,8 @@ pub(super) fn client_suffix() -> Vec<(String, String)> {
 }
 
 pub(super) fn hmac_sha1_hex_upper(secret: &str, data: &str) -> String {
-    let mut mac = Hmac::<Sha1>::new_from_slice(secret.as_bytes()).expect("HMAC 支持任意长度密钥");
+    let mut mac =
+        <Hmac<Sha1> as Mac>::new_from_slice(secret.as_bytes()).expect("HMAC 支持任意长度密钥");
     mac.update(data.as_bytes());
     hex::encode_upper(mac.finalize().into_bytes())
 }
@@ -97,6 +101,50 @@ pub(super) fn sign_get(session_key: &str, session_secret: &str, url: &str, date:
 /// POST 请求签名
 pub(super) fn sign_post(session_key: &str, session_secret: &str, url: &str, date: &str) -> String {
     sign_request(session_key, session_secret, "POST", url, date)
+}
+
+/// 带加密参数的上传接口签名：签名串末尾追加 `&params=<密文 hex>`
+/// （校准自 OpenList 189pc SignatureHeader / request）
+pub(super) fn sign_request_with_params(
+    session_key: &str,
+    session_secret: &str,
+    method: &str,
+    url: &str,
+    date: &str,
+    params_hex: &str,
+) -> String {
+    let mut sig_data = format!(
+        "SessionKey={session_key}&Operate={method}&RequestURI={}&Date={date}",
+        url_path_of(url)
+    );
+    if !params_hex.is_empty() {
+        sig_data.push_str("&params=");
+        sig_data.push_str(params_hex);
+    }
+    hmac_sha1_hex_upper(session_secret, &sig_data)
+}
+
+/// AES-128-ECB + PKCS#7 加密并输出大写 hex：上传接口（upload.cloud.189.cn）
+/// 要求把所有业务参数按 key 排序拼成 `k=v&k=v` 后整体加密放进 `params` 查询参数。
+pub(super) fn aes_ecb_pkcs7_hex(data: &str, key: &str) -> DriverResult<String> {
+    let key_bytes = key.as_bytes();
+    if key_bytes.len() < 16 {
+        return Err(DriverError::Internal(
+            "会话密钥长度不足，无法加密上传参数".into(),
+        ));
+    }
+    let cipher = Aes128::new_from_slice(&key_bytes[..16])
+        .map_err(|e| DriverError::Internal(format!("AES 密钥初始化失败: {e}")))?;
+    let mut buf = data.as_bytes().to_vec();
+    let pad = 16 - (buf.len() % 16);
+    buf.resize(buf.len() + pad, pad as u8);
+    let mut out = Vec::with_capacity(buf.len());
+    for chunk in buf.as_chunks::<16>().0 {
+        let mut block = GenericArray::clone_from_slice(chunk);
+        cipher.encrypt_block(&mut block);
+        out.extend_from_slice(&block);
+    }
+    Ok(hex::encode_upper(out))
 }
 
 /// 从 HTML/文本中提取 `name = "value"` 形式的登录参数

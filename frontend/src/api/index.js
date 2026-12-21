@@ -78,5 +78,21 @@ export const api = {
     })
   }),
   // 云盘容量：{ total, used, free, updated_at }（单位字节；未登录返回 401 JSON error）
-  capacity: () => req('/api/capacity')
+  capacity: () => req('/api/capacity'),
+  // 创建上传会话（M2）：返回
+  // { status: 'uploading' | 'done', session_id?, upload_file_id?, slice_size, slice_count, expires_in?, file? }
+  // status='done' 表示秒传命中、文件已创建；文件超过单个分片时需传 sliceMd5（各分片 MD5 以 \n 连接的 MD5）
+  createUploadSession: ({ scope = 'personal', parentId, fileName, fileSize, md5, sliceMd5 = '', overwrite = false }) =>
+    req('/api/upload/session', {
+      method: 'POST',
+      body: JSON.stringify({
+        scope,
+        parent_id: parentId,
+        file_name: fileName,
+        file_size: fileSize,
+        md5,
+        slice_md5: sliceMd5,
+        overwrite
+      })
+    })
 }

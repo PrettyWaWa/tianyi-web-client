@@ -10,15 +10,15 @@
 //! 存储融合只合并容量统计，不合并文件目录，因此两者始终分别访问。
 use super::super::{
     CapacityInfo, CapacityScope, DriverError, DriverResult, FileDriver, FileEntry, FileOpItem,
-    FileScope, TransferAction,
+    FileScope, TransferAction, UploadInit, UploadInitRequest,
 };
 use super::types::{
     BatchTaskResp, BatchTaskStateResp, CapacityInfoResp, CloudCapacityInfo, DownloadUrlResp,
     FamilyFileListAo, FamilyInfoItem, FamilyListFilesResp, FamilyListResp, FileListAo,
-    FolderOpResp, ListFilesResp, SessionResp,
+    FolderOpResp, ListFilesResp, SessionResp, UploadCommitResp, UploadInitResp,
 };
-use super::util::{self, client_suffix, http_date, sign_get, sign_post};
-use super::{parse_json, Cloud189Driver, API_URL, APP_ID, WEB_URL};
+use super::util::{self, client_suffix, http_date, sign_get, sign_post, sign_request_with_params};
+use super::{parse_json, Cloud189Driver, API_URL, APP_ID, UPLOAD_URL, WEB_URL};
 use crate::session::CloudSession;
 use async_trait::async_trait;
 use serde::de::DeserializeOwned;
@@ -179,6 +179,35 @@ fn parse_signed_response<T: DeserializeOwned>(
         warn!(path, %scope, error = %e, "上游接口响应解析失败");
         DriverError::Upstream(format!("上游接口 {path} 响应解析失败: {e}"))
     })
+}
+
+/// 上传接口响应统一带 `code`/`msg`（成功为 `code == "SUCCESS"`）
+trait UploadResult {
+    fn code_msg(&self) -> (&str, &str);
+}
+
+impl UploadResult for UploadInitResp {
+    fn code_msg(&self) -> (&str, &str) {
+        (&self.code, &self.msg)
+    }
+}
+
+impl UploadResult for UploadCommitResp {
+    fn code_msg(&self) -> (&str, &str) {
+        (&self.code, &self.msg)
+    }
+}
+
+/// 上传提交响应里的 `createDate`（形如 `Dec 21, 2026, 8:57:32 PM`）转成列表用的
+/// `YYYY-MM-DD HH:MM:SS`；解析失败时原样保留，避免丢失上游信息
+pub(super) fn normalize_create_date(raw: &str) -> String {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return String::new();
+    }
+    chrono::NaiveDateTime::parse_from_str(raw, "%b %d, %Y, %I:%M:%S %p")
+        .map(|d| d.format("%Y-%m-%d %H:%M:%S").to_string())
+        .unwrap_or_else(|_| raw.to_string())
 }
 
 /// 校验上游操作响应的 res_code（空串或 "0" 为成功）
@@ -349,6 +378,203 @@ impl Cloud189Driver {
         Err(DriverError::SessionExpired(
             "会话刷新后仍无效，请重新登录".into(),
         ))
+    }
+
+    /// 上传接口 GET 请求（校准自 OpenList 189pc request/EncryptParams）：
+    /// 业务参数按 key 排序拼成 `k=v&k=v` → AES-128-ECB（密钥为会话 secret 前 16 字节）
+    /// → 密文 hex 放进 `params` 查询参数，并用带 `&params=` 的签名串做 HMAC-SHA1。
+    async fn upload_get<T: DeserializeOwned + UploadResult>(
+        &self,
+        scope: FileScope,
+        path: &str,
+        mut params: Vec<(String, String)>,
+    ) -> DriverResult<T> {
+        let url = format!("{UPLOAD_URL}{path}");
+        for _ in 0..2 {
+            let (_sess, key, secret) = self.scope_credentials(scope)?;
+            params.sort_by(|a, b| a.0.cmp(&b.0));
+            let plain = params
+                .iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect::<Vec<_>>()
+                .join("&");
+            let enc = util::aes_ecb_pkcs7_hex(&plain, &secret)?;
+            let date = http_date();
+            let mut q = client_suffix();
+            q.push(("params".into(), enc.clone()));
+            let res = self
+                .client
+                .get(&url)
+                .query(&q)
+                .header("Accept", "application/json;charset=UTF-8")
+                .header("Referer", WEB_URL)
+                .header("Date", &date)
+                .header("SessionKey", &key)
+                .header("X-Request-ID", Uuid::new_v4().to_string())
+                .header(
+                    "Signature",
+                    sign_request_with_params(&key, &secret, "GET", &url, &date, &enc),
+                )
+                .send()
+                .await?;
+            let status = res.status();
+            let text = res.text().await?;
+            if is_session_invalid(&text) {
+                info!(path, %scope, "上传接口提示会话失效，刷新后重试一次");
+                self.refresh_session().await?;
+                continue;
+            }
+            if !status.is_success() {
+                warn!(path, %scope, status = status.as_u16(), "上传接口返回非成功状态");
+                // 错误响应同样是 JSON（如 {"code":"InvalidSignature","msg":"..."}）
+                let detail = serde_json::from_str::<serde_json::Value>(&text)
+                    .ok()
+                    .and_then(|v| {
+                        let code = v.get("code").and_then(|c| c.as_str()).unwrap_or("");
+                        let msg = v.get("msg").and_then(|c| c.as_str()).unwrap_or("");
+                        let d = if msg.is_empty() { code } else { msg };
+                        (!d.is_empty()).then(|| d.to_string())
+                    })
+                    .unwrap_or_else(|| format!("HTTP {}", status.as_u16()));
+                return Err(DriverError::Upstream(format!(
+                    "上传接口 {path} 失败：{detail}"
+                )));
+            }
+            let parsed: T = parse_signed_response(path, scope, status, &text)?;
+            let (code, msg) = parsed.code_msg();
+            if code != "SUCCESS" {
+                warn!(path, %scope, code, upstream_msg = msg, "上传接口返回业务错误");
+                let detail = if msg.is_empty() { code } else { msg };
+                return Err(DriverError::Upstream(format!(
+                    "上传接口 {path} 失败：{detail}"
+                )));
+            }
+            return Ok(parsed);
+        }
+        Err(DriverError::SessionExpired(
+            "会话刷新后仍无效，请重新登录".into(),
+        ))
+    }
+
+    /// 上传接口的域前缀与家庭云 ID（个人云用 `/person`，家庭云用 `/family` + familyId）
+    async fn upload_scope(&self, scope: FileScope) -> DriverResult<(&'static str, Option<String>)> {
+        match scope {
+            FileScope::Personal => Ok(("/person", None)),
+            FileScope::Family => Ok(("/family", Some(self.family_id().await?))),
+        }
+    }
+
+    /// 上传会话初始化：initMultiUpload → checkTransSecond 秒传探测；
+    /// 命中秒传时直接 commitMultiUploadFile 并返回新文件条目。
+    async fn upload_init_impl(&self, req: &UploadInitRequest) -> DriverResult<UploadInit> {
+        let (prefix, family_id) = self.upload_scope(req.scope).await?;
+        let mut params = vec![
+            ("parentFolderId".to_string(), req.parent_id.clone()),
+            ("fileName".to_string(), util::urlencode(&req.file_name)),
+            ("fileSize".to_string(), req.file_size.to_string()),
+            ("sliceSize".to_string(), req.slice_size.to_string()),
+            ("fileMd5".to_string(), req.md5.clone()),
+            ("sliceMd5".to_string(), req.slice_md5.clone()),
+            ("lazyCheck".to_string(), "1".to_string()),
+        ];
+        if let Some(fam) = &family_id {
+            params.push(("familyId".into(), fam.clone()));
+        }
+        let init: UploadInitResp = self
+            .upload_get(req.scope, &format!("{prefix}/initMultiUpload"), params)
+            .await?;
+        let upload_file_id = init.data.upload_file_id;
+        if upload_file_id.is_empty() {
+            warn!(%req.scope, "上传初始化未返回 uploadFileId");
+            return Err(DriverError::Upstream(
+                "上传初始化失败：未返回 uploadFileId".into(),
+            ));
+        }
+        let mut exists = init.data.file_data_exists == 1;
+        if !exists {
+            let mut check = vec![
+                ("fileMd5".into(), req.md5.clone()),
+                ("sliceMd5".into(), req.slice_md5.clone()),
+                ("uploadFileId".into(), upload_file_id.clone()),
+            ];
+            if let Some(fam) = &family_id {
+                check.push(("familyId".into(), fam.clone()));
+            }
+            let resp: UploadInitResp = self
+                .upload_get(req.scope, &format!("{prefix}/checkTransSecond"), check)
+                .await?;
+            exists = resp.data.file_data_exists == 1;
+        }
+        if !exists {
+            debug!(%req.scope, upload_file_id, "上传会话已创建，等待分片上传");
+            return Ok(UploadInit {
+                upload_file_id,
+                file: None,
+            });
+        }
+        // 秒传命中：云端已有相同文件数据，直接提交生成目录项
+        let file = self
+            .upload_commit_impl(req, &upload_file_id, prefix, family_id.as_deref())
+            .await?;
+        info!(%req.scope, upload_file_id, file_id = %file.id, "秒传命中，已直接提交" );
+        Ok(UploadInit {
+            upload_file_id,
+            file: Some(file),
+        })
+    }
+
+    /// 提交上传：commitMultiUploadFile → 新文件条目（时间格式统一为列表口径）
+    async fn upload_commit_impl(
+        &self,
+        req: &UploadInitRequest,
+        upload_file_id: &str,
+        prefix: &str,
+        family_id: Option<&str>,
+    ) -> DriverResult<FileEntry> {
+        let mut params = vec![
+            ("uploadFileId".to_string(), upload_file_id.to_string()),
+            ("fileMd5".to_string(), req.md5.clone()),
+            ("sliceMd5".to_string(), req.slice_md5.clone()),
+            ("lazyCheck".to_string(), "1".to_string()),
+            ("isLog".to_string(), "0".to_string()),
+            (
+                "opertype".to_string(),
+                if req.overwrite { "3" } else { "1" }.to_string(),
+            ),
+        ];
+        if let Some(fam) = family_id {
+            params.push(("familyId".into(), fam.to_string()));
+        }
+        let resp: UploadCommitResp = self
+            .upload_get(
+                req.scope,
+                &format!("{prefix}/commitMultiUploadFile"),
+                params,
+            )
+            .await?;
+        let f = resp.file;
+        if f.user_file_id.is_empty() {
+            warn!(%req.scope, "提交上传未返回文件 ID");
+            return Err(DriverError::Upstream("提交上传失败：未返回文件 ID".into()));
+        }
+        let name = if f.file_name.is_empty() {
+            req.file_name.clone()
+        } else {
+            f.file_name
+        };
+        Ok(FileEntry {
+            id: f.user_file_id,
+            parent_id: req.parent_id.clone(),
+            ext: util::extension_of(&name),
+            name,
+            is_dir: false,
+            size: if f.file_size > 0 {
+                f.file_size
+            } else {
+                req.file_size
+            },
+            modified: normalize_create_date(&f.create_date),
+        })
     }
 
     /// 解析并缓存当前账号的家庭云 ID；未开通家庭云时报可读错误
@@ -770,6 +996,11 @@ impl FileDriver for Cloud189Driver {
         };
         self.run_batch_task(scope, task_type, items, Some(target_id), Some(target_name))
             .await
+    }
+
+    /// 初始化上传会话（含秒传探测）
+    async fn upload_init(&self, req: &UploadInitRequest) -> DriverResult<UploadInit> {
+        self.upload_init_impl(req).await
     }
 
     /// 容量统计：GET /portal/getUserSizeInfo.action

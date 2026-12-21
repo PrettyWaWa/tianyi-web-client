@@ -337,6 +337,52 @@ pub(super) struct DownloadUrlResp {
     pub file_download_url: String,
 }
 
+// ---- 上传接口（upload.cloud.189.cn）----
+
+/// initMultiUpload / checkTransSecond 响应：`{"code":"SUCCESS","data":{...}}`
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct UploadInitResp {
+    #[serde(default, deserialize_with = "de_string")]
+    pub code: String,
+    #[serde(default, deserialize_with = "de_string")]
+    pub msg: String,
+    #[serde(default, deserialize_with = "de_null_default")]
+    pub data: UploadInitData,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct UploadInitData {
+    #[serde(default, rename = "uploadFileId", deserialize_with = "de_string")]
+    pub upload_file_id: String,
+    /// 1 表示云端已存在相同文件数据（秒传命中）
+    #[serde(default, rename = "fileDataExists", deserialize_with = "de_i64")]
+    pub file_data_exists: i64,
+}
+
+/// commitMultiUploadFile 响应：`{"code":"SUCCESS","file":{...}}`
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct UploadCommitResp {
+    #[serde(default, deserialize_with = "de_string")]
+    pub code: String,
+    #[serde(default, deserialize_with = "de_string")]
+    pub msg: String,
+    #[serde(default, deserialize_with = "de_null_default")]
+    pub file: UploadedFile,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct UploadedFile {
+    #[serde(default, rename = "userFileId", deserialize_with = "de_string")]
+    pub user_file_id: String,
+    #[serde(default, rename = "fileName", deserialize_with = "de_string")]
+    pub file_name: String,
+    #[serde(default, rename = "fileSize", deserialize_with = "de_i64")]
+    pub file_size: i64,
+    /// 形如 `Dec 21, 2026, 8:57:32 PM` 的创建时间
+    #[serde(default, rename = "createDate", deserialize_with = "de_string")]
+    pub create_date: String,
+}
+
 // ---- 登录流程状态（按 login_id 隔离，带 TTL）----
 
 #[derive(Clone)]

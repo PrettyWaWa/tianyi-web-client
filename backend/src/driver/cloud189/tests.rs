@@ -1,9 +1,11 @@
 //! 驱动层单元测试：纯函数、强类型响应解析、分页累积器、登录状态机前置校验（不触网）
-use super::api::{check_op_resp, combine_capacity, pick_family_id, ListAccumulator};
+use super::api::{
+    check_op_resp, combine_capacity, normalize_create_date, pick_family_id, ListAccumulator,
+};
 use super::types::*;
 use super::util::*;
 use super::Cloud189Driver;
-use crate::driver::{AuthProvider, DriverError};
+use crate::driver::{upload_slice_count, upload_slice_size, AuthProvider, DriverError};
 use crate::session::SessionStore;
 use serde_json::json;
 use std::sync::{Arc, RwLock};
@@ -576,4 +578,128 @@ fn folder_op_resp_parses_personal_and_family_shapes() {
         serde_json::from_value(json!({"failedCount": 0, "taskStatus": 4})).unwrap();
     assert_eq!(st.task_status, 4);
     assert_eq!(st.failed_count, 0);
+}
+
+// ---------- 上传会话（M2）----------
+
+#[test]
+fn upload_slice_size_and_count_match_189_rule() {
+    const MIB: i64 = 1024 * 1024;
+    const TEN: i64 = 10 * MIB;
+    // 小文件同样取 10 MiB 分片（不能等于文件大小）
+    assert_eq!(upload_slice_size(1), TEN);
+    assert_eq!(upload_slice_size(TEN), TEN);
+    assert_eq!(upload_slice_size(TEN + 1), TEN);
+    // 超过 999 个 10 MiB 分片后改用 20 MiB
+    assert_eq!(upload_slice_size(TEN * 999), TEN);
+    assert_eq!(upload_slice_size(TEN * 999 + 1), 20 * MIB);
+    assert_eq!(upload_slice_size(TEN * 2 * 999), 20 * MIB);
+    // 超过 1998 个 10 MiB 分片后按分片数上限放大，至少 50 MiB
+    assert_eq!(upload_slice_size(40 * 1024 * MIB), 50 * MIB);
+
+    assert_eq!(upload_slice_count(1, TEN), 1);
+    assert_eq!(upload_slice_count(TEN, TEN), 1);
+    assert_eq!(upload_slice_count(TEN + 1, TEN), 2);
+    assert_eq!(upload_slice_count(25 * MIB, TEN), 3);
+    assert_eq!(upload_slice_count(0, TEN), 0);
+}
+
+#[test]
+fn aes_ecb_pkcs7_hex_matches_openssl_vector() {
+    // 期望值由 `openssl enc -aes-128-ecb -K <key hex> -nosalt` 生成
+    let got = aes_ecb_pkcs7_hex("fileMd5=ABC&fileName=a.txt", "0123456789abcdef").unwrap();
+    assert_eq!(
+        got,
+        "F7E6A07DFA58A3BBA753CDC7FBB2AF2D101515F29C9CC6781D6D032315570E75"
+    );
+    // 密钥取前 16 字节，密钥过短时报内部错误
+    assert!(aes_ecb_pkcs7_hex("a=1", "short").is_err());
+}
+
+#[test]
+fn sign_with_params_appends_encrypted_params() {
+    let url = "https://upload.cloud.189.cn/person/initMultiUpload";
+    let date = "Mon, 21 Dec 2026 12:00:00 GMT";
+    let enc = "ABCDEF";
+    let got = sign_request_with_params("key", "secret", "GET", url, date, enc);
+    let expected = hmac_sha1_hex_upper(
+        "secret",
+        &format!("SessionKey=key&Operate=GET&RequestURI=/person/initMultiUpload&Date={date}&params={enc}"),
+    );
+    assert_eq!(got, expected);
+    // 无加密参数时与普通 GET 签名一致
+    assert_eq!(
+        sign_request_with_params("key", "secret", "GET", url, date, ""),
+        sign_get("key", "secret", url, date)
+    );
+}
+
+#[test]
+fn upload_responses_parse_success_and_commit_file() {
+    let init: UploadInitResp = serde_json::from_value(json!({
+        "code": "SUCCESS",
+        "data": {
+            "uploadType": 1,
+            "uploadHost": "https://upload.cloud.189.cn",
+            "uploadFileId": "2801_1_0cbbc330-d0ce-42bd-ac48-15eb990d3ff6",
+            "fileDataExists": 0
+        }
+    }))
+    .unwrap();
+    assert_eq!(init.code, "SUCCESS");
+    assert_eq!(
+        init.data.upload_file_id,
+        "2801_1_0cbbc330-d0ce-42bd-ac48-15eb990d3ff6"
+    );
+    assert_eq!(init.data.file_data_exists, 0);
+
+    // fileDataExists 可能是数字 1 或字符串 "1"
+    let rapid: UploadInitResp = serde_json::from_value(json!({
+        "code": "SUCCESS", "data": {"uploadFileId": "x", "fileDataExists": "1"}
+    }))
+    .unwrap();
+    assert_eq!(rapid.data.file_data_exists, 1);
+
+    let commit: UploadCommitResp = serde_json::from_value(json!({
+        "code": "SUCCESS",
+        "file": {
+            "userFileId": 924341292429023354u64,
+            "fileName": "ty-up-probe.txt",
+            "fileSize": 3900,
+            "fileMd5": "FE89F5ACA7BA70935B54A7E78C6BE8B8",
+            "createDate": "Dec 21, 2026, 8:57:32 PM",
+            "rev": 20261221205732u64,
+            "userId": 448399262
+        }
+    }))
+    .unwrap();
+    assert_eq!(commit.code, "SUCCESS");
+    assert_eq!(commit.file.user_file_id, "924341292429023354");
+    assert_eq!(commit.file.file_size, 3900);
+    assert_eq!(commit.file.file_name, "ty-up-probe.txt");
+
+    // 错误响应允许没有 data/file
+    let err: UploadCommitResp =
+        serde_json::from_value(json!({"code": "InvalidSignature", "msg": "signature check false"}))
+            .unwrap();
+    assert_eq!(err.code, "InvalidSignature");
+    assert!(err.file.user_file_id.is_empty());
+}
+
+#[test]
+fn normalize_create_date_converts_to_list_format() {
+    assert_eq!(
+        normalize_create_date("Dec 21, 2026, 8:57:32 PM"),
+        "2026-12-21 20:57:32"
+    );
+    assert_eq!(
+        normalize_create_date("Dec 21, 2026, 9:05:00 AM"),
+        "2026-12-21 09:05:00"
+    );
+    // 已是目标格式或无法解析时原样保留
+    assert_eq!(
+        normalize_create_date("2026-12-21 20:57:32"),
+        "2026-12-21 20:57:32"
+    );
+    assert_eq!(normalize_create_date(""), "");
 }
