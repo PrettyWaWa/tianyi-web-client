@@ -119,5 +119,8 @@ export const api = {
       throw new ApiError(err?.code || `HTTP_${res.status}`, err?.message || `请求失败 ${res.status}`, res.status)
     }
     return body
-  }
+  },
+  // 提交上传：分片全部上传完成后调用；成功后会话立即失效，返回新文件条目（FileEntry）
+  commitUploadSession: (sessionId) =>
+    req(`/api/upload/session/${encodeURIComponent(sessionId)}/commit`, { method: 'POST' })
 }

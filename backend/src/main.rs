@@ -22,7 +22,7 @@ use driver::mock::MockDriver;
 use driver::{
     upload_slice_count, upload_slice_size, AuthProvider, AuthStatus, CapacityInfo, FileDriver,
     FileEntry, FileOpItem, FileScope, LoginStep, QrLogin, QrPoll, TransferAction,
-    UploadInitRequest, UploadPartSpec,
+    UploadCommitRequest, UploadInitRequest, UploadPartSpec,
 };
 use error::ApiError;
 use rust_embed::RustEmbed;
@@ -182,6 +182,7 @@ fn build_app(state: AppState) -> Router {
             "/api/upload/session/{id}/part/{part}",
             put(upload_part_proxy).layer(DefaultBodyLimit::max(MAX_PART_BODY_BYTES)),
         )
+        .route("/api/upload/session/{id}/commit", post(upload_commit))
         .with_state(state)
         .fallback(static_handler)
         .layer(middleware::from_fn(log_requests))
@@ -870,6 +871,38 @@ async fn upload_part_proxy(
     Ok(Json(serde_json::json!({
         "ok": true, "part_number": part, "bytes": expected
     })))
+}
+
+/// POST /api/upload/session/{id}/commit
+/// 提交上传：上游生成文件条目；成功后立即清除会话（不可重复提交）
+async fn upload_commit(
+    State(st): State<AppState>,
+    path: Result<Path<String>, PathRejection>,
+) -> Result<Json<FileEntry>, ApiError> {
+    let Path(id) =
+        path.map_err(|e| ApiError::invalid_input(format!("路径参数格式错误：{}", e.body_text())))?;
+    let session = upload_session_or_err(&st, &id)?;
+    let req = UploadCommitRequest {
+        scope: session.scope,
+        parent_id: session.parent_id.clone(),
+        file_name: session.file_name.clone(),
+        file_size: session.file_size,
+        md5: session.md5.clone(),
+        slice_md5: session.slice_md5.clone(),
+        overwrite: session.overwrite,
+        upload_file_id: session.upload_file_id.clone(),
+    };
+    let file = st.active().upload_commit(&req).await?;
+    // 提交成功后会话即失效：清除后重复提交返回 404
+    st.uploads.remove(&id);
+    info!(
+        %session.scope,
+        session_id = %id,
+        file_id = %file.id,
+        size = file.size,
+        "上传提交成功"
+    );
+    Ok(Json(file))
 }
 
 // ---------- 前端静态资源 ----------

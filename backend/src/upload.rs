@@ -10,8 +10,6 @@ use std::time::{Duration, Instant};
 /// 上传会话有效期：2 小时内未完成提交即视为过期
 pub const SESSION_TTL: Duration = Duration::from_secs(2 * 60 * 60);
 
-/// 新会话只写入注册表；其余字段在后续「取分片地址 / 提交上传」阶段读取
-#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct UploadSession {
     pub id: String,
@@ -53,8 +51,7 @@ impl UploadRegistry {
         map.insert(session.id.clone(), session);
     }
 
-    /// 取出会话快照（后续分片/提交接口使用）
-    #[allow(dead_code)]
+    /// 取出会话快照（分片地址 / 中转 / 提交接口使用）
     pub fn get(&self, id: &str) -> Option<UploadSession> {
         let map = self.lock();
         map.get(id)
@@ -62,8 +59,7 @@ impl UploadRegistry {
             .cloned()
     }
 
-    /// 移除会话（提交完成或放弃上传时调用）
-    #[allow(dead_code)]
+    /// 移除会话（提交成功后调用）
     pub fn remove(&self, id: &str) -> Option<UploadSession> {
         self.lock().remove(id)
     }

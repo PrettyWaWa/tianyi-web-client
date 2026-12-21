@@ -51,6 +51,8 @@ const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0 Saf
 // 上游请求超时与登录流程 TTL
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+/// 分片 PUT 到对象存储的超时：单分片可达 10–50 MiB，不能沿用普通接口的 15 秒
+const UPLOAD_PART_TIMEOUT: Duration = Duration::from_secs(300);
 const FLOW_TTL: Duration = Duration::from_secs(600);
 
 /// 读取上游响应为强类型 JSON；非 2xx 或无法解析时统一归为上游错误

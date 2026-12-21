@@ -1,6 +1,7 @@
 use super::{
     CapacityInfo, CapacityScope, DriverError, DriverResult, FileDriver, FileEntry, FileOpItem,
-    FileScope, TransferAction, UploadInit, UploadInitRequest, UploadPartSpec, UploadPartUrl,
+    FileScope, TransferAction, UploadCommitRequest, UploadInit, UploadInitRequest, UploadPartSpec,
+    UploadPartUrl,
 };
 use async_trait::async_trait;
 use std::collections::{BTreeMap, HashSet};
@@ -544,6 +545,58 @@ impl FileDriver for MockDriver {
         }
         // Mock 不保存分片数据；分片内容与提交在后续 commit 阶段统一结算
         Ok(())
+    }
+
+    async fn upload_commit(&self, req: &UploadCommitRequest) -> DriverResult<FileEntry> {
+        let mut list = self.space(req.scope).lock().unwrap();
+        if req.parent_id != root_of(req.scope)
+            && !list.iter().any(|e| e.id == req.parent_id && e.is_dir)
+        {
+            return Err(DriverError::InvalidInput("目标目录不存在".into()));
+        }
+        // 同名条目（与上游一致）：不覆盖时自动改名为「原名(YYYYMMDDHHMMSS).ext」；
+        // 覆盖时移除旧条目（含同名目录的子树）再由新文件占用原名。
+        let mut name = req.file_name.clone();
+        if let Some(old_id) = list
+            .iter()
+            .find(|e| e.parent_id == req.parent_id && e.name == name)
+            .map(|e| e.id.clone())
+        {
+            if req.overwrite {
+                let ids = Self::collect_ids(&list, std::slice::from_ref(&old_id));
+                list.retain(|e| !ids.contains(&e.id));
+            } else {
+                let stamp: String = Self::now().chars().filter(|c| c.is_ascii_digit()).collect();
+                let (stem, ext) = match name.rsplit_once('.') {
+                    Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
+                    _ => (name.clone(), String::new()),
+                };
+                let mut candidate = format!("{stem}({stamp}){ext}");
+                let mut n = 2;
+                while list
+                    .iter()
+                    .any(|e| e.parent_id == req.parent_id && e.name == candidate)
+                {
+                    candidate = format!("{stem}({stamp}-{n}){ext}");
+                    n += 1;
+                }
+                name = candidate;
+            }
+        }
+        let entry = FileEntry {
+            id: self.new_id(),
+            parent_id: req.parent_id.clone(),
+            name: name.clone(),
+            is_dir: false,
+            size: req.file_size,
+            modified: Self::now(),
+            ext: name
+                .rsplit_once('.')
+                .map(|(_, ext)| ext.to_lowercase())
+                .unwrap_or_default(),
+        };
+        list.push(entry.clone());
+        Ok(entry)
     }
 
     async fn capacity(&self) -> DriverResult<CapacityInfo> {

@@ -10,7 +10,8 @@
 //! 存储融合只合并容量统计，不合并文件目录，因此两者始终分别访问。
 use super::super::{
     CapacityInfo, CapacityScope, DriverError, DriverResult, FileDriver, FileEntry, FileOpItem,
-    FileScope, TransferAction, UploadInit, UploadInitRequest, UploadPartSpec, UploadPartUrl,
+    FileScope, TransferAction, UploadCommitRequest, UploadInit, UploadInitRequest, UploadPartSpec,
+    UploadPartUrl,
 };
 use super::types::{
     BatchTaskResp, BatchTaskStateResp, CapacityInfoResp, CloudCapacityInfo, DownloadUrlResp,
@@ -18,7 +19,9 @@ use super::types::{
     FolderOpResp, ListFilesResp, SessionResp, UploadCommitResp, UploadInitResp, UploadUrlsResp,
 };
 use super::util::{self, client_suffix, http_date, sign_get, sign_post, sign_request_with_params};
-use super::{parse_json, Cloud189Driver, API_URL, APP_ID, UPLOAD_URL, WEB_URL};
+use super::{
+    parse_json, Cloud189Driver, API_URL, APP_ID, UPLOAD_PART_TIMEOUT, UPLOAD_URL, WEB_URL,
+};
 use crate::session::CloudSession;
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -534,10 +537,18 @@ impl Cloud189Driver {
             });
         }
         // 秒传命中：云端已有相同文件数据，直接提交生成目录项
-        let file = self
-            .upload_commit_impl(req, &upload_file_id, prefix, family_id.as_deref())
-            .await?;
-        info!(%req.scope, upload_file_id, file_id = %file.id, "秒传命中，已直接提交" );
+        let commit_req = UploadCommitRequest {
+            scope: req.scope,
+            parent_id: req.parent_id.clone(),
+            file_name: req.file_name.clone(),
+            file_size: req.file_size,
+            md5: req.md5.clone(),
+            slice_md5: req.slice_md5.clone(),
+            overwrite: req.overwrite,
+            upload_file_id: upload_file_id.clone(),
+        };
+        let file = self.upload_commit_impl(&commit_req).await?;
+        info!(%req.scope, upload_file_id, file_id = %file.id, "秒传命中，已直接提交");
         Ok(UploadInit {
             upload_file_id,
             file: Some(file),
@@ -615,7 +626,12 @@ impl Cloud189Driver {
             .next()
             .ok_or_else(|| DriverError::Upstream("未取到分片上传地址".into()))?;
         // 预签名地址的签名已包含全部必需请求头，这里原样携带（不加 clientSuffix 等额外参数）
-        let mut req = self.client.put(&target.url).body(data);
+        // 分片体积大、对象存储带宽有限，单独放宽超时（默认 15 秒只适合普通 API）
+        let mut req = self
+            .client
+            .put(&target.url)
+            .timeout(UPLOAD_PART_TIMEOUT)
+            .body(data);
         for (k, v) in &target.headers {
             req = req.header(k.as_str(), v.as_str());
         }
@@ -647,15 +663,10 @@ impl Cloud189Driver {
     }
 
     /// 提交上传：commitMultiUploadFile → 新文件条目（时间格式统一为列表口径）
-    async fn upload_commit_impl(
-        &self,
-        req: &UploadInitRequest,
-        upload_file_id: &str,
-        prefix: &str,
-        family_id: Option<&str>,
-    ) -> DriverResult<FileEntry> {
+    async fn upload_commit_impl(&self, req: &UploadCommitRequest) -> DriverResult<FileEntry> {
+        let (prefix, family_id) = self.upload_scope(req.scope).await?;
         let mut params = vec![
-            ("uploadFileId".to_string(), upload_file_id.to_string()),
+            ("uploadFileId".to_string(), req.upload_file_id.clone()),
             ("fileMd5".to_string(), req.md5.clone()),
             ("sliceMd5".to_string(), req.slice_md5.clone()),
             ("lazyCheck".to_string(), "1".to_string()),
@@ -665,8 +676,8 @@ impl Cloud189Driver {
                 if req.overwrite { "3" } else { "1" }.to_string(),
             ),
         ];
-        if let Some(fam) = family_id {
-            params.push(("familyId".into(), fam.to_string()));
+        if let Some(fam) = &family_id {
+            params.push(("familyId".into(), fam.clone()));
         }
         let resp: UploadCommitResp = self
             .upload_get(
@@ -1147,6 +1158,11 @@ impl FileDriver for Cloud189Driver {
     ) -> DriverResult<()> {
         self.upload_part_put_impl(scope, upload_file_id, part, data)
             .await
+    }
+
+    /// 提交上传
+    async fn upload_commit(&self, req: &UploadCommitRequest) -> DriverResult<FileEntry> {
+        self.upload_commit_impl(req).await
     }
 
     /// 容量统计：GET /portal/getUserSizeInfo.action

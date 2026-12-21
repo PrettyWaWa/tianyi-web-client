@@ -96,6 +96,24 @@ pub struct UploadInit {
     pub file: Option<FileEntry>,
 }
 
+/// 提交上传入参：分片全部上传完成后（或秒传命中时）调用上游生成文件条目
+#[derive(Debug, Clone)]
+pub struct UploadCommitRequest {
+    pub scope: FileScope,
+    /// 目标目录 ID（个人云根 `-11`，家庭云根为空串）
+    pub parent_id: String,
+    pub file_name: String,
+    pub file_size: i64,
+    /// 整个文件 MD5（32 位大写 hex）
+    pub md5: String,
+    /// 分片摘要：多片时为各分片 MD5 以 `\n` 连接的 MD5，单片时等于 `md5`
+    pub slice_md5: String,
+    /// 同名文件是否覆盖（上游 opertype 3）还是保留（opertype 1）
+    pub overwrite: bool,
+    /// 上游上传会话 ID
+    pub upload_file_id: String,
+}
+
 /// 单个分片的上传请求信息：分片号（从 1 开始）+ 分片字节 MD5 的 Base64
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UploadPartSpec {
@@ -298,6 +316,8 @@ pub trait FileDriver: Send + Sync {
         part: &UploadPartSpec,
         data: bytes::Bytes,
     ) -> DriverResult<()>;
+    /// 提交上传：上游生成文件条目并返回（秒传命中时由驱动内部调用同一实现）
+    async fn upload_commit(&self, req: &UploadCommitRequest) -> DriverResult<FileEntry>;
 }
 
 /// 认证抽象：登录流程与文件能力解耦，仅真实网盘驱动需要实现

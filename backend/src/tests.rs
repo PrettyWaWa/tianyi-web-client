@@ -807,6 +807,136 @@ async fn upload_part_proxy_accepts_matching_chunk_and_validates() {
         .contains("应为 5242880 字节"));
 }
 
+#[tokio::test]
+async fn upload_commit_creates_file_and_clears_session() {
+    let f = Fixture::new("mock");
+    let session = new_upload_session(
+        &f,
+        json!({"parent_id": "-11", "file_name": "提交测试.txt", "file_size": 100, "md5": "c".repeat(32)}),
+    )
+    .await;
+    let sid = session["session_id"].as_str().unwrap().to_string();
+
+    let (status, _, body) = send(
+        &f.app,
+        req_post_json(&format!("/api/upload/session/{sid}/commit"), ""),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let file = body_json(&body);
+    assert_eq!(file["name"], "提交测试.txt");
+    assert_eq!(file["size"], 100);
+    assert_eq!(file["is_dir"], false);
+    assert_eq!(file["parent_id"], "-11");
+    assert_eq!(file["ext"], "txt");
+    assert!(file["id"].as_str().unwrap().parse::<i64>().is_ok());
+
+    // 新文件已出现在列表
+    let (_, _, list) = send(&f.app, req_get("/api/files")).await;
+    let arr = body_json(&list);
+    assert!(arr
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["id"] == file["id"] && e["name"] == "提交测试.txt"));
+
+    // 会话已清除：重复提交 / 再取分片地址都返回 404
+    let (status, _, resp) = send(
+        &f.app,
+        req_post_json(&format!("/api/upload/session/{sid}/commit"), ""),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(error_code(&resp), "UPLOAD_SESSION_NOT_FOUND");
+    let (status, _, resp) = send(
+        &f.app,
+        req_post_json(
+            &format!("/api/upload/session/{sid}/part-urls"),
+            &json!({"parts": [{"part_number": 1, "md5_base64": b64_md5(&"c".repeat(32))}]})
+                .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(error_code(&resp), "UPLOAD_SESSION_NOT_FOUND");
+
+    // 未知会话提交 → 404
+    let (status, _, resp) =
+        send(&f.app, req_post_json("/api/upload/session/none/commit", "")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(error_code(&resp), "UPLOAD_SESSION_NOT_FOUND");
+}
+
+#[tokio::test]
+async fn upload_commit_renames_same_name_unless_overwrite() {
+    let f = Fixture::new("mock");
+
+    // 目标目录已有同名文件「架构评审会议纪要.docx」；用不同大小避免 mock 秒传命中
+    let payload = json!({
+        "parent_id": "-11", "file_name": "架构评审会议纪要.docx",
+        "file_size": 500, "md5": "d".repeat(32)
+    });
+    let s1 = new_upload_session(&f, payload).await;
+    let sid1 = s1["session_id"].as_str().unwrap().to_string();
+    let (status, _, body) = send(
+        &f.app,
+        req_post_json(&format!("/api/upload/session/{sid1}/commit"), ""),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let renamed = body_json(&body);
+    let renamed_name = renamed["name"].as_str().unwrap().to_string();
+    // 与上游一致：不覆盖时自动改名「原名(YYYYMMDDHHMMSS).ext」，原文件保留
+    assert!(
+        renamed_name.starts_with("架构评审会议纪要("),
+        "{renamed_name}"
+    );
+    assert!(renamed_name.ends_with(").docx"), "{renamed_name}");
+    let stamp = &renamed_name["架构评审会议纪要(".len()..renamed_name.len() - ").docx".len()];
+    assert_eq!(stamp.len(), 14, "{renamed_name}");
+    assert!(stamp.chars().all(|c| c.is_ascii_digit()), "{renamed_name}");
+    assert_eq!(renamed["ext"], "docx");
+    assert_eq!(renamed["size"], 500);
+
+    // 开启覆盖：提交成功并替换同名旧文件
+    let s2 = new_upload_session(
+        &f,
+        json!({
+            "parent_id": "-11", "file_name": "架构评审会议纪要.docx",
+            "file_size": 500, "md5": "d".repeat(32), "overwrite": true
+        }),
+    )
+    .await;
+    let sid2 = s2["session_id"].as_str().unwrap().to_string();
+    let (status, _, body) = send(
+        &f.app,
+        req_post_json(&format!("/api/upload/session/{sid2}/commit"), ""),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let file = body_json(&body);
+    assert_eq!(file["name"], "架构评审会议纪要.docx");
+    assert_eq!(file["size"], 500);
+
+    let (_, _, list) = send(&f.app, req_get("/api/files")).await;
+    let arr = body_json(&list);
+    let same: Vec<&Value> = arr
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["name"] == "架构评审会议纪要.docx")
+        .collect();
+    assert_eq!(same.len(), 1);
+    assert_eq!(same[0]["id"], file["id"]);
+    assert_eq!(same[0]["size"], 500);
+    // 自动改名的文件仍在列表中
+    assert!(arr
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["id"] == renamed["id"] && e["name"] == renamed_name));
+}
+
 // ---------- 未知路由与静态托管 ----------
 
 #[tokio::test]
