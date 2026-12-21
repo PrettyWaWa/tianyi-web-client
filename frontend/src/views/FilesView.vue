@@ -82,30 +82,33 @@
       </nav>
     </div>
 
-    <!-- ≥769 选中条（L3）：文件名 + 操作 -->
-    <div v-if="selectedEntry" class="sel-bar">
-      <span class="sel-name" :title="selectedEntry.name">{{ selectedEntry.name }}</span>
-      <span class="sel-size">{{ selectedEntry.is_dir ? '文件夹' : formatBytes(selectedEntry.size) }}</span>
-      <div class="sel-actions">
-        <MoreMenu
-          :actions="menuActions"
-          label="更多"
-          @run="onMenuAction"
-        />
+    <!-- ≥769 选中槽位：固定高度始终占位，未选中显示提示，选中后变为操作条（L3），列表不会被下推 -->
+    <div class="sel-slot" :class="{ active: !!selectedEntry }">
+      <template v-if="selectedEntry">
+        <span class="sel-name" :title="selectedEntry.name">{{ selectedEntry.name }}</span>
+        <span class="sel-size">{{ selectedEntry.is_dir ? '文件夹' : formatBytes(selectedEntry.size) }}</span>
+        <div class="sel-actions">
+          <MoreMenu
+            :actions="menuActions"
+            label="更多"
+            @run="onMenuAction"
+          />
 
-        <button
-          type="button"
-          class="primary"
-          :disabled="!canDownload || linkLoading"
-          :title="canDownload ? '获取所选文件的下载直链' : '请先选择一个文件（目录不支持直链）'"
-          @click="downloadSelected"
-        >
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1.2 1.2M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1.2-1.2" />
-          </svg>
-          {{ linkLoading ? '获取中…' : '获取直链' }}
-        </button>
-      </div>
+          <button
+            type="button"
+            class="primary"
+            :disabled="!canDownload || linkLoading"
+            :title="canDownload ? '获取所选文件的下载直链' : '请先选择一个文件（目录不支持直链）'"
+            @click="downloadSelected"
+          >
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1.2 1.2M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1.2-1.2" />
+            </svg>
+            {{ linkLoading ? '获取中…' : '获取直链' }}
+          </button>
+        </div>
+      </template>
+      <span v-else class="sel-hint">选中文件后可重命名、移动、复制、删除；右键查看更多操作</span>
     </div>
 
     <div v-if="error" class="notice error" role="alert">
@@ -662,7 +665,7 @@ function runCtxItem(item) {
 let listSeq = 0
 let linkSeq = 0
 let copyTimer = null
-// 双击进入目录的兜底：首次选中会让选中条插入布局、行整体下移，第二次点击可能落到列表头部/空白
+// 双击进入目录的兜底：选中槽位已固定占位不再推动列表，但两次快速点击可能一次落在行、一次落在空白/列头
 // 这里按「同一行 450ms 内的第二次点击」与「上一次点击行 + 450ms 内的任意列表点击」两种情形识别
 let lastPick = { id: null, at: 0 }
 let lastOpen = { id: null, at: 0 }
@@ -1289,23 +1292,31 @@ watch(selectedEntry, (entry) => {
   .drop-card { animation: none; }
 }
 
-/* ≥769 选中条：L3（白底 + 微阴影），通栏 40px */
-.sel-bar {
+/* ≥769 选中槽位：固定 40px 常驻占位（空态为提示行，选中态为 L3 操作条：白底 + 微阴影），
+   选中时不会改变列表起始位置，避免列表上下跳动 */
+.sel-slot {
   display: none;
   margin-bottom: 10px;
-  min-height: 40px;
+  height: 40px;
   flex-shrink: 0;
   align-items: center;
   gap: 10px;
-  padding: 4px 8px 4px 12px;
+  padding: 0 12px;
   border-radius: 10px;
-  background: #fff;
-  border: 1px solid var(--line);
-  box-shadow: 0 2px 8px rgba(14, 31, 56, 0.05);
+  border: 1px solid transparent;
+  font-size: 12px;
+  color: var(--ink-3);
 }
 @media (min-width: 769px) {
-  .sel-bar { display: flex; }
+  .sel-slot { display: flex; }
 }
+.sel-slot.active {
+  padding: 4px 8px 4px 12px;
+  background: #fff;
+  border-color: var(--line);
+  box-shadow: 0 2px 8px rgba(14, 31, 56, 0.05);
+}
+.sel-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sel-name {
   flex: 0 1 auto;
   min-width: 0;
