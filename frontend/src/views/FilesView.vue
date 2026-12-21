@@ -137,7 +137,7 @@
     <footer class="foot-hint">
       <span>双击文件夹进入</span>
       <span class="sep-dot">·</span>
-      <span class="hint-2">右键文件可重命名、移动、复制、删除或获取直链</span>
+      <span class="hint-2">右键文件可重命名、移动、复制、删除或下载</span>
     </footer>
 
     <!-- ≤768 浮动选中条：贴底，不占布局流 -->
@@ -155,9 +155,9 @@
         type="button"
         class="primary"
         :disabled="!canDownload || linkLoading"
-        :title="canDownload ? '获取所选文件的下载直链' : '请先选择一个文件（目录不支持直链）'"
+        :title="canDownload ? '下载所选文件（查看直链）' : '请先选择一个文件（目录不支持下载）'"
         @click="downloadSelected()"
-      >{{ linkLoading ? '获取中…' : '获取直链' }}</button>
+      >{{ linkLoading ? '加载中…' : '下载' }}</button>
     </div>
 
     <!-- 文件操作弹窗：新建 / 重命名 / 删除确认 / 移动·复制目录选择 -->
@@ -571,7 +571,7 @@ function entryMenuItems(entry) {
   const base = menuActions.value
   const items = []
   if (!entry.is_dir) {
-    items.push({ key: 'builtin:download', builtin: true, id: 'download', label: '获取直链', run: () => downloadSelected(entry) })
+    items.push({ key: 'builtin:download', builtin: true, id: 'download', label: '下载', run: () => downloadSelected(entry) })
   }
   const del = base.find((a) => a.id === 'delete')
   items.push(...base.filter((a) => a.id !== 'delete'))
@@ -879,7 +879,7 @@ function onPanelClick(e) {
   }
 }
 
-// 获取直链：打开弹窗并在弹窗内加载（right-click 菜单传入 entry，移动端浮条取选中项）
+// 下载：打开弹窗并在弹窗内加载直链（右键菜单传入 entry，移动端浮条取选中项）
 function downloadSelected(entry) {
   const target = entry || selectedEntry.value
   if (!target || target.is_dir) return
@@ -903,7 +903,7 @@ async function loadLink() {
     directUrl.value = r?.url || ''
   } catch (e) {
     if (seq !== linkSeq || dialog.value !== d) return
-    dialogError.value = e?.message || '获取直链失败'
+    dialogError.value = e?.message || '获取下载直链失败'
   } finally {
     if (seq === linkSeq) linkLoading.value = false
   }
