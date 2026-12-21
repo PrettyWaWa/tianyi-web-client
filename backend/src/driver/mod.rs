@@ -5,10 +5,38 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
+/// 文件域：个人云与家庭云是相互独立的文件空间（家庭云文件 ID 为字符串），
+/// 存储融合只合并容量统计，不合并文件目录。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FileScope {
+    /// 个人云（根目录 folderId 为 `-11`）
+    #[default]
+    Personal,
+    /// 家庭云（根目录 folderId 为空串）
+    Family,
+}
+
+impl FileScope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FileScope::Personal => "personal",
+            FileScope::Family => "family",
+        }
+    }
+}
+
+impl std::fmt::Display for FileScope {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FileEntry {
-    pub id: i64,
-    pub parent_id: i64,
+    /// 文件/目录 ID：家庭云为字符串型 ID，个人云也统一序列化为字符串
+    pub id: String,
+    pub parent_id: String,
     pub name: String,
     pub is_dir: bool,
     pub size: i64,
@@ -138,8 +166,8 @@ pub type DriverResult<T> = Result<T, DriverError>;
 /// 文件操作抽象：换一个网盘只需实现这个 trait
 #[async_trait]
 pub trait FileDriver: Send + Sync {
-    async fn list(&self, parent_id: i64) -> DriverResult<Vec<FileEntry>>;
-    async fn download_url(&self, file_id: i64) -> DriverResult<String>;
+    async fn list(&self, scope: FileScope, parent_id: &str) -> DriverResult<Vec<FileEntry>>;
+    async fn download_url(&self, scope: FileScope, file_id: &str) -> DriverResult<String>;
     /// 账号容量统计（总容量/已用/可用）
     async fn capacity(&self) -> DriverResult<CapacityInfo>;
 }

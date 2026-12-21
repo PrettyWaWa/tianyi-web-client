@@ -19,6 +19,7 @@
   API 错误统一返回 {"error":{"code":"...","message":"..."}}，前端按 code 区分处理。
   /api/auth/status 同时下发驱动名称/接入方式/登录存储/后端地址，设置页直接渲染，不在前端硬编码。
   /api/capacity 返回账号容量（total/used/free 为个人云+家庭云合计，附 personal/family 明细分项与 merged 融合标记）；存储融合账户展示单一合并容量池，未融合账户按个人云/家庭云分域展示。
+  /api/files?scope=personal|family&parent_id=... 分域列目录（scope 缺省 personal；个人云根 parent_id=-11，家庭云根为空串；文件 ID 统一为字符串，家庭云走独立会话 familySessionKey/Secret 签名）；/api/files/download/{scope}/{id} 获取对应域的下载直链。存储融合只合并容量，不合并文件目录，个人云与家庭云文件各自独立。
   未登录时前端停留在登录界面；后端文件接口返回 401，不再回退内置 Mock 数据（仅显式配置 driver=mock 时用于测试/调试）。
   日志：默认 info，可用 RUST_LOG 调整（如 RUST_LOG=debug 查看每次请求与扫码轮询细节）；不记录密码、验证码、token、Cookie、直链等敏感内容。
 
@@ -26,7 +27,7 @@
   打开 http://localhost:8090（或开发模式 http://localhost:5173），未登录会直接停在登录界面
   - 推荐填天翼云盘账号密码登录（触发风控时按页面提示输验证码/短信码）
   - App 扫码登录为备选
-  登录成功后进入"文件"页并显示真实云盘目录，侧栏/顶部显示容量占用，选中文件可获取 CDN 直链；在"设置"页退出登录会回到登录界面。
+  登录成功后进入"文件"页并显示真实云盘目录，可在「个人云 / 家庭云」间切换浏览；侧栏/顶部显示容量占用，选中文件可获取 CDN 直链；在"设置"页退出登录会回到登录界面。
   左侧「插件中心」可启用/停用插件（内置「存储容量」插件提供容量抽屉与设置分组）；后续插件按 frontend/src/plugins/registry.js 的 activate(ctx) 契约注册 nav/view/drawerPanel/fileAction/headerAction/settingsSection 等贡献点。
 
 四、数据文件（都在 backend/data/ 下，属于本机隐私，不要提交仓库）
@@ -35,7 +36,7 @@
   device.json   设备指纹 + DEVICEID（复用可减少短信二次校验）
 
 五、当前进度
-  M1 已完成：扫码 + 密码登录、目录浏览、直链下载（驱动已按 OpenList 189pc 校准）、容量统计（个人云+家庭云合计）
+  M1 已完成：扫码 + 密码登录、目录浏览、直链下载（驱动已按 OpenList 189pc 校准）、容量统计（个人云+家庭云合计）、家庭云文件独立浏览与直链（存储融合仅合并容量，不合并文件目录）
   M2 待开发：浏览器直传上传（createUploadFile 分片直传 + MD5 秒传 + CORS 双通道）
   M3 进行中：已落地前端插件化外壳（注册表 + 插件中心 + 内置容量插件，支持事务化启停）；后续扩展清单/沙箱/外部 Host API
 
@@ -46,7 +47,7 @@
     types.rs 强类型响应 / util.rs 签名与参数工具 / auth.rs 登录流程 / api.rs 文件接口
 
 七、测试与检查
-  cd backend && cargo test          # 49 项：驱动单测 + 配置单测 + 路由集成测试（不触网、不读写真实 data/）
+  cd backend && cargo test          # 52 项：驱动单测 + 配置单测 + 路由集成测试（不触网、不读写真实 data/）
   cd backend && cargo fmt --all -- --check
   cd backend && cargo clippy --all-targets --locked -- -D warnings
   cd frontend && npm run build

@@ -1,5 +1,5 @@
 //! 驱动层单元测试：纯函数、强类型响应解析、分页累积器、登录状态机前置校验（不触网）
-use super::api::{combine_capacity, ListAccumulator};
+use super::api::{combine_capacity, pick_family_id, ListAccumulator};
 use super::types::*;
 use super::util::*;
 use super::Cloud189Driver;
@@ -222,7 +222,7 @@ fn file(id: Option<i64>, name: &str, size: i64, modified: &str) -> FileItem {
 
 #[test]
 fn accumulator_dedups_repeated_folders_and_stops() {
-    let mut acc = ListAccumulator::new(-11);
+    let mut acc = ListAccumulator::new("-11");
     let repeated_folders = || {
         vec![
             folder(Some(1), "照片", "2026-12-18 09:00"),
@@ -255,7 +255,8 @@ fn accumulator_dedups_repeated_folders_and_stops() {
         "目录在前，各自按修改时间倒序"
     );
     assert!(out[0].is_dir && out[1].is_dir);
-    assert_eq!(out[0].parent_id, -11);
+    assert_eq!(out[0].parent_id, "-11");
+    assert_eq!(out[0].id, "1");
     assert_eq!(out[2].ext, "pdf");
     assert_eq!(out[3].ext, "jpg");
     assert_eq!(out[2].size, 20);
@@ -263,11 +264,11 @@ fn accumulator_dedups_repeated_folders_and_stops() {
 
 #[test]
 fn accumulator_stops_on_empty_or_partial_page() {
-    let mut empty_acc = ListAccumulator::new(-11);
+    let mut empty_acc = ListAccumulator::new("-11");
     assert!(!empty_acc.apply(&FileListAo::default(), 1000));
     assert!(empty_acc.finish().is_empty());
 
-    let mut acc = ListAccumulator::new(-11);
+    let mut acc = ListAccumulator::new("-11");
     let partial = FileListAo {
         folder_list: vec![],
         file_list: vec![file(Some(1), "x.txt", 1, "2026-01-01")],
@@ -278,7 +279,7 @@ fn accumulator_stops_on_empty_or_partial_page() {
 
 #[test]
 fn accumulator_ignores_items_without_id() {
-    let mut acc = ListAccumulator::new(5);
+    let mut acc = ListAccumulator::new("5");
     let page = FileListAo {
         folder_list: vec![folder(None, "坏目录", "")],
         file_list: vec![file(Some(7), "ok.txt", 5, "2026-01-01")],
@@ -286,13 +287,13 @@ fn accumulator_ignores_items_without_id() {
     assert!(!acc.apply(&page, 10));
     let out = acc.finish();
     assert_eq!(out.len(), 1);
-    assert_eq!(out[0].id, 7);
-    assert_eq!(out[0].parent_id, 5);
+    assert_eq!(out[0].id, "7");
+    assert_eq!(out[0].parent_id, "5");
 }
 
 #[test]
 fn accumulator_continues_only_when_page_is_full_and_has_new_items() {
-    let mut acc = ListAccumulator::new(-11);
+    let mut acc = ListAccumulator::new("-11");
     let full = FileListAo {
         folder_list: vec![],
         file_list: vec![
@@ -305,6 +306,80 @@ fn accumulator_continues_only_when_page_is_full_and_has_new_items() {
     // 同样 3 条且全部重复 → 不再翻页
     assert!(!acc.apply(&full, 3));
     assert_eq!(acc.finish().len(), 3);
+}
+
+// ---------- 家庭云解析 ----------
+
+#[test]
+fn family_list_response_tolerates_numeric_and_string_ids() {
+    // 真实响应形状：familyId 为数字，remarkName 含账号；文件 ID 为 18 位数字
+    let resp: FamilyListResp = serde_json::from_value(json!({
+        "familyInfoResp": [
+            {"count": 1, "createTime": "2018-02-01 03:19:34", "familyId": 597403759,
+             "remarkName": "17736533503的家", "type": 2, "useFlag": 1, "userRole": 1}
+        ]
+    }))
+    .unwrap();
+    assert_eq!(resp.family_info_resp.len(), 1);
+    assert_eq!(resp.family_info_resp[0].family_id, "597403759");
+    assert_eq!(resp.family_info_resp[0].remark_name, "17736533503的家");
+
+    let list: FamilyListFilesResp = serde_json::from_value(json!({
+        "fileListAO": {
+            "count": 3,
+            "fileList": [
+                {"id": 923861196645725783u64, "name": "DocSearch.rar", "size": 113380356i64,
+                 "lastOpTime": "2025-05-30 20:59:35"},
+                {"id": "424751196600626828", "name": "Driver.zip", "size": "1667919915",
+                 "lastOpTime": "2025-05-30 15:22:40"}
+            ],
+            "folderList": [
+                {"id": 923821198100228632u64, "name": "Electron + Vue 3 桌面应用开发",
+                 "lastOpTime": "2025-06-09 20:16:30"},
+                {"id": null, "name": "缺 ID 目录", "lastOpTime": ""}
+            ]
+        }
+    }))
+    .unwrap();
+    let ao = list.file_list_ao;
+    assert_eq!(ao.file_list.len(), 2);
+    assert_eq!(ao.file_list[0].id, "923861196645725783");
+    assert_eq!(ao.file_list[1].id, "424751196600626828");
+    assert_eq!(ao.file_list[1].size, 1_667_919_915);
+
+    let mut acc = ListAccumulator::new("");
+    // 4 条原始条目（含 1 条缺 ID），未满页 → 停止；跨页重复也能去重
+    assert!(!acc.apply_family(&ao, 10));
+    let out = acc.finish();
+    assert_eq!(out.len(), 3, "缺 ID 的目录应被忽略");
+    assert_eq!(out[0].id, "923821198100228632");
+    assert!(out[0].is_dir);
+    assert_eq!(out[0].parent_id, "");
+    assert_eq!(out[1].name, "DocSearch.rar");
+    assert_eq!(out[1].parent_id, "");
+    assert_eq!(out[2].name, "Driver.zip");
+    assert_eq!(out[2].ext, "zip");
+    assert_eq!(out[2].parent_id, "");
+}
+
+#[test]
+fn pick_family_id_prefers_matching_remark_and_falls_back_to_first() {
+    let info = |id: &str, remark: &str| FamilyInfoItem {
+        family_id: id.into(),
+        remark_name: remark.into(),
+    };
+    let list = vec![
+        info("", "无效家庭"),
+        info("111", "张三的家"),
+        info("222", "13800000000的家"),
+    ];
+    // 备注包含登录名 → 命中第二个
+    assert_eq!(pick_family_id(&list, "13800000000").as_deref(), Some("222"));
+    // 都匹配不上 → 取第一个有效家庭
+    assert_eq!(pick_family_id(&list, "99999").as_deref(), Some("111"));
+    // 没有有效家庭 → None（映射为「未开通家庭云」）
+    assert_eq!(pick_family_id(&[info("", "空")], "13800000000"), None);
+    assert_eq!(pick_family_id(&[], "13800000000"), None);
 }
 
 // ---------- 容量合并 ----------

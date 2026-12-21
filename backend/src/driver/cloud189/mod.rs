@@ -80,6 +80,8 @@ pub struct Cloud189Driver {
     store: Arc<RwLock<SessionStore>>,
     device: Arc<Mutex<DeviceStore>>,
     flows: Mutex<LoginFlows>,
+    /// 家庭云 ID 缓存：(login_name, family_id)，登录账号变化时失效
+    family_id: Mutex<Option<(String, String)>>,
 }
 
 impl Cloud189Driver {
@@ -95,6 +97,7 @@ impl Cloud189Driver {
             store,
             device: Arc::new(Mutex::new(DeviceStore::new(device_path))),
             flows: Mutex::new(LoginFlows::default()),
+            family_id: Mutex::new(None),
         }
     }
 
@@ -104,6 +107,13 @@ impl Cloud189Driver {
 
     async fn save_session(&self, s: CloudSession) -> DriverResult<()> {
         let kind = s.kind.clone();
+        let account_changed = self
+            .current()
+            .map(|old| old.login_name != s.login_name)
+            .unwrap_or(false);
+        if account_changed {
+            *self.family_id.lock().unwrap() = None;
+        }
         persist_session(&self.store, s)
             .await
             .map_err(|e| DriverError::Internal(e.to_string()))?;

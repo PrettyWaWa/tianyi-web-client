@@ -126,7 +126,8 @@ async fn list_files_returns_mock_tree() {
     assert_eq!(arr.len(), 8);
     assert!(arr[..4].iter().all(|e| e["is_dir"] == true));
     assert!(arr[4..].iter().all(|e| e["is_dir"] == false));
-    assert!(arr.iter().all(|e| e["parent_id"] == -11));
+    assert!(arr.iter().all(|e| e["parent_id"] == "-11"));
+    assert!(arr[0]["id"].is_string());
 
     let (status, _, body) = send(&f.app, req_get("/api/files?parent_id=101")).await;
     assert_eq!(status, StatusCode::OK);
@@ -135,12 +136,51 @@ async fn list_files_returns_mock_tree() {
     assert_eq!(arr.len(), 3);
     assert!(arr
         .iter()
-        .all(|e| e["parent_id"] == 101 && e["is_dir"] == false));
+        .all(|e| e["parent_id"] == "101" && e["is_dir"] == false));
     assert_eq!(arr[0]["ext"], "jpg");
 
     let (status, _, body) = send(&f.app, req_get("/api/files?parent_id=999")).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body_json(&body), json!([]));
+}
+
+#[tokio::test]
+async fn family_scope_lists_and_downloads_mock_family_tree() {
+    let f = Fixture::new("mock");
+
+    // 根目录无需传 parent_id：家庭云根 folderId 为空串
+    let (status, _, body) = send(&f.app, req_get("/api/files?scope=family")).await;
+    assert_eq!(status, StatusCode::OK);
+    let v = body_json(&body);
+    let arr = v.as_array().unwrap();
+    assert_eq!(arr.len(), 4);
+    assert!(arr[..2].iter().all(|e| e["is_dir"] == true));
+    assert!(arr.iter().all(|e| e["parent_id"] == ""));
+    // 18 位家庭云 ID 以字符串返回，避免前端精度丢失
+    assert!(arr
+        .iter()
+        .all(|e| e["id"].is_string() && e["id"].as_str().unwrap().len() >= 18));
+
+    let (status, _, body) = send(
+        &f.app,
+        req_get("/api/files?scope=family&parent_id=923821198100228632"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let arr = body_json(&body);
+    let arr = arr.as_array().unwrap();
+    assert_eq!(arr.len(), 2);
+    assert_eq!(arr[0]["parent_id"], "923821198100228632");
+    assert_eq!(arr[0]["ext"], "jpg");
+
+    let (status, _, body) = send(
+        &f.app,
+        req_get("/api/files/download/family/923861196645725783"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let url = body_json(&body)["url"].as_str().unwrap().to_string();
+    assert!(url.contains("/family/file/923861196645725783"));
 }
 
 #[tokio::test]
@@ -151,22 +191,32 @@ async fn invalid_query_and_path_params_return_json_errors() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(error_code(&body), "INVALID_INPUT");
 
-    let (status, _, body) = send(&f.app, req_get("/api/files/download/not-a-number")).await;
+    let (status, _, body) = send(&f.app, req_get("/api/files?scope=bogus")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(error_code(&body), "INVALID_INPUT");
+
+    let (status, _, body) =
+        send(&f.app, req_get("/api/files/download/personal/not-a-number")).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(error_code(&body), "INVALID_INPUT");
     assert!(body_json(&body)["error"]["message"]
         .as_str()
         .unwrap()
         .contains("路径参数"));
+
+    // 非法 scope 由路径反序列化直接拒绝
+    let (status, _, body) = send(&f.app, req_get("/api/files/download/bogus/201")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(error_code(&body), "INVALID_INPUT");
 }
 
 #[tokio::test]
 async fn download_url_returns_mock_link() {
     let f = Fixture::new("mock");
-    let (status, _, body) = send(&f.app, req_get("/api/files/download/201")).await;
+    let (status, _, body) = send(&f.app, req_get("/api/files/download/personal/201")).await;
     assert_eq!(status, StatusCode::OK);
     let v = body_json(&body);
-    assert!(v["url"].as_str().unwrap().contains("/file/201"));
+    assert!(v["url"].as_str().unwrap().contains("/personal/file/201"));
 }
 
 #[tokio::test]
@@ -240,7 +290,12 @@ async fn auto_driver_requires_login_instead_of_mock_data() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(error_code(&body), "AUTH_REQUIRED");
 
-    let (status, _, body) = send(&f.app, req_get("/api/files/download/201")).await;
+    let (status, _, body) = send(&f.app, req_get("/api/files/download/personal/201")).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(error_code(&body), "AUTH_REQUIRED");
+
+    // 家庭云同样要求登录
+    let (status, _, body) = send(&f.app, req_get("/api/files?scope=family")).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(error_code(&body), "AUTH_REQUIRED");
 }

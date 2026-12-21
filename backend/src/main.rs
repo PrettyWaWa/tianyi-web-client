@@ -18,7 +18,8 @@ use config::AppConfig;
 use driver::cloud189::Cloud189Driver;
 use driver::mock::MockDriver;
 use driver::{
-    AuthProvider, AuthStatus, CapacityInfo, FileDriver, FileEntry, LoginStep, QrLogin, QrPoll,
+    AuthProvider, AuthStatus, CapacityInfo, FileDriver, FileEntry, FileScope, LoginStep, QrLogin,
+    QrPoll,
 };
 use error::ApiError;
 use rust_embed::RustEmbed;
@@ -157,7 +158,12 @@ fn build_app(state: AppState) -> Router {
         .route("/api/auth/sms", post(sms_submit))
         .route("/api/auth/logout", post(logout))
         .route("/api/files", get(list_files))
-        .route("/api/files/download/{id}", get(download_url))
+        .route("/api/files/download/{scope}/{id}", get(download_url))
+        // 兼容旧版前端/书签：未带 scope 的直链固定按个人云解析
+        .route(
+            "/api/files/download/{id}",
+            get(download_url_personal_legacy),
+        )
         .route("/api/capacity", get(capacity))
         .route("/api/upload/session", post(upload_session))
         .with_state(state)
@@ -296,11 +302,19 @@ async fn logout(State(st): State<AppState>) -> Result<Json<serde_json::Value>, A
 
 #[derive(serde::Deserialize)]
 struct ListQuery {
-    #[serde(default = "root_id")]
-    parent_id: i64,
+    /// 文件域：personal（默认）/ family
+    #[serde(default)]
+    scope: Option<FileScope>,
+    #[serde(default)]
+    parent_id: Option<String>,
 }
-fn root_id() -> i64 {
-    -11 // 189PC 个人云根目录约定值
+
+/// 个人云根目录 folderId 为 `-11`，家庭云根目录为空串
+fn root_id(scope: FileScope) -> &'static str {
+    match scope {
+        FileScope::Personal => "-11",
+        FileScope::Family => "",
+    }
 }
 
 async fn list_files(
@@ -309,23 +323,57 @@ async fn list_files(
 ) -> Result<Json<Vec<FileEntry>>, ApiError> {
     let Query(q) =
         query.map_err(|e| ApiError::invalid_input(format!("查询参数错误：{}", e.body_text())))?;
-    debug!(parent_id = q.parent_id, "查询文件列表");
-    Ok(Json(st.active().list(q.parent_id).await?))
+    let scope = q.scope.unwrap_or_default();
+    let parent_id = q.parent_id.unwrap_or_else(|| root_id(scope).to_string());
+    // 个人云 ID 恒为整数；家庭云目录 ID 为字符串（根目录为空串），不做整数限制
+    if scope == FileScope::Personal && parent_id.trim().parse::<i64>().is_err() {
+        return Err(ApiError::invalid_input(
+            "查询参数错误：个人云 parent_id 必须为整数",
+        ));
+    }
+    debug!(%scope, parent_id, "查询文件列表");
+    Ok(Json(st.active().list(scope, &parent_id).await?))
 }
 
 async fn download_url(
     State(st): State<AppState>,
-    path: Result<Path<i64>, PathRejection>,
+    path: Result<Path<(FileScope, String)>, PathRejection>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let Path(id) =
+    let Path((scope, file_id)) =
         path.map_err(|e| ApiError::invalid_input(format!("路径参数错误：{}", e.body_text())))?;
+    resolve_download(&st, scope, &file_id).await
+}
+
+/// 旧路由 `/api/files/download/{id}`：固定为个人云
+async fn download_url_personal_legacy(
+    State(st): State<AppState>,
+    path: Result<Path<String>, PathRejection>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let Path(file_id) =
+        path.map_err(|e| ApiError::invalid_input(format!("路径参数错误：{}", e.body_text())))?;
+    resolve_download(&st, FileScope::Personal, &file_id).await
+}
+
+async fn resolve_download(
+    st: &AppState,
+    scope: FileScope,
+    file_id: &str,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if file_id.trim().is_empty() {
+        return Err(ApiError::invalid_input("路径参数错误：文件 ID 不能为空"));
+    }
+    if scope == FileScope::Personal && file_id.trim().parse::<i64>().is_err() {
+        return Err(ApiError::invalid_input(
+            "路径参数错误：个人云文件 ID 必须为整数",
+        ));
+    }
     let driver = if st.use_cloud189() {
         "cloud189"
     } else {
         "mock"
     };
-    let url = st.active().download_url(id).await?;
-    info!(file_id = id, driver, "获取下载直链成功");
+    let url = st.active().download_url(scope, file_id).await?;
+    info!(%scope, file_id, driver, "获取下载直链成功");
     Ok(Json(serde_json::json!({ "url": url })))
 }
 

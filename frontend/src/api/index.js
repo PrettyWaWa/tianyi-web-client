@@ -45,8 +45,12 @@ export const api = {
     body: JSON.stringify({ login_id: loginId, code })
   }),
   logout: () => req('/api/auth/logout', { method: 'POST' }),
-  listFiles: (parentId) => req(`/api/files?parent_id=${parentId}`),
-  downloadUrl: (id) => req(`/api/files/download/${id}`),
+  // 文件列表：scope='personal'|'family'；personal 根目录 parent_id 为 '-11'，family 根目录为空串（必须编码进 URL）
+  listFiles: (parentId, scope = 'personal') =>
+    req(`/api/files?scope=${encodeURIComponent(scope)}&parent_id=${encodeURIComponent(parentId ?? '')}`),
+  // 下载直链：GET /api/files/download/{scope}/{id}
+  downloadUrl: (id, scope = 'personal') =>
+    req(`/api/files/download/${encodeURIComponent(scope)}/${encodeURIComponent(id)}`),
   // 云盘容量：{ total, used, free, updated_at }（单位字节；未登录返回 401 JSON error）
   capacity: () => req('/api/capacity')
 }

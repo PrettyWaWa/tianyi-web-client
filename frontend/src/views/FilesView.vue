@@ -1,35 +1,56 @@
 <template>
-  <div class="page-body files">
-    <!-- 面包屑行：28px、无边框 -->
-    <nav class="crumbs-row" aria-label="当前位置">
-      <template v-for="(c, i) in crumbItems" :key="c.key">
-        <svg v-if="i > 0" class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
-        <span v-if="c.ellipsis" class="crumb-ellipsis" :title="c.title" aria-hidden="true">…</span>
+  <div class="page-body files" @click="onPanelClick">
+    <!-- 顶部：范围切换（个人云 / 家庭云）+ 面包屑；≤640 自动折成两行，避免窄屏挤压/溢出 -->
+    <div class="file-bar">
+      <div class="scope-switch" role="tablist" aria-label="文件范围">
         <button
-          v-else
+          v-for="(s, i) in SCOPES"
+          :key="s.id"
+          :ref="(el) => setTabEl(el, i)"
+          :id="`scope-tab-${s.id}`"
           type="button"
-          class="crumb"
-          :class="{ current: c.current }"
-          :aria-current="c.current ? 'page' : undefined"
-          @click="go(c.index)"
-        >{{ c.name }}</button>
-      </template>
+          role="tab"
+          class="scope-tab"
+          :class="{ on: scope === s.id }"
+          :aria-selected="scope === s.id"
+          :tabindex="scope === s.id ? 0 : -1"
+          aria-controls="file-panel"
+          @click="switchScope(s.id)"
+          @keydown="onTabKey($event, i)"
+        >{{ s.label }}</button>
+      </div>
 
-      <span class="crumbs-spacer"></span>
+      <!-- 面包屑行：28px、无边框 -->
+      <nav class="crumbs-row" aria-label="当前位置">
+        <template v-for="(c, i) in crumbItems" :key="c.key">
+          <svg v-if="i > 0" class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+          <span v-if="c.ellipsis" class="crumb-ellipsis" :title="c.title" aria-hidden="true">…</span>
+          <button
+            v-else
+            type="button"
+            class="crumb"
+            :class="{ current: c.current }"
+            :aria-current="c.current ? 'page' : undefined"
+            @click="go(c.index)"
+          >{{ c.name }}</button>
+        </template>
 
-      <button
-        type="button"
-        class="crumb-refresh ghost"
-        :disabled="loading"
-        title="刷新"
-        aria-label="刷新"
-        @click="reload"
-      >
-        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v4h-4" />
-        </svg>
-      </button>
-    </nav>
+        <span class="crumbs-spacer"></span>
+
+        <button
+          type="button"
+          class="crumb-refresh ghost"
+          :disabled="loading"
+          title="刷新"
+          aria-label="刷新"
+          @click="reload"
+        >
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v4h-4" />
+          </svg>
+        </button>
+      </nav>
+    </div>
 
     <!-- ≥769 选中条（L3）：文件名 + 操作 -->
     <div v-if="selectedEntry" class="sel-bar">
@@ -73,7 +94,7 @@
     </div>
     <div v-else-if="auth && auth.message && !auth.logged_in" class="notice">{{ auth.message }}</div>
 
-    <div class="content">
+    <div id="file-panel" class="content" role="tabpanel" :aria-labelledby="`scope-tab-${scope}`">
       <template v-if="loading">
         <div class="cols"><span></span><span class="col-name">名称</span><span class="col-size">大小</span><span class="col-time">修改时间</span></div>
         <div class="skeleton" aria-hidden="true">
@@ -92,8 +113,9 @@
           <div
             v-for="f in entries" :key="f.id"
             class="row" :class="{ selected: selected === f.id }"
+            :data-id="f.id"
             role="listitem" tabindex="0"
-            @click="select(f)" @dblclick="open(f)" @keydown.enter="open(f)"
+            @dblclick="open(f)" @keydown.enter="open(f)"
           >
             <svg class="ficon" :class="{ dir: f.is_dir }" viewBox="0 0 24 24" aria-hidden="true">
               <path v-if="f.is_dir" d="M3.5 7.5A2.5 2.5 0 0 1 6 5h3.2c.6 0 1.2.25 1.7.7l1.1 1.1c.2.2.5.3.8.3H18a2.5 2.5 0 0 1 2.5 2.5v6.9A2.5 2.5 0 0 1 18 19H6a2.5 2.5 0 0 1-2.5-2.5z" />
@@ -153,7 +175,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api } from '../api'
 import { formatBytes } from '../utils/format'
 import { fileActions, openDrawer, closeDrawer } from '../plugins/registry'
@@ -163,6 +185,18 @@ import MoreMenu from '../components/MoreMenu.vue'
 
 defineProps({ auth: Object })
 
+// 两个独立文件范围：存储融合只合并容量，家庭云文件仍独立
+// personal 根目录 parent_id '-11'；family 根目录 parent_id ''（字符串 id，勿写数字）
+const SCOPES = [
+  { id: 'personal', label: '个人云', rootId: '-11' },
+  { id: 'family', label: '家庭云', rootId: '' }
+]
+function rootCrumb(id) {
+  const s = SCOPES.find(x => x.id === id) || SCOPES[0]
+  return { id: s.rootId, name: s.label }
+}
+
+const scope = ref('personal')
 const entries = ref([])
 const error = ref('')
 const loading = ref(false)
@@ -170,7 +204,7 @@ const selected = ref(null)
 const directUrl = ref('')
 const linkLoading = ref(false)
 const copied = ref(false)
-const crumbs = ref([{ id: -11, name: '个人云' }])
+const crumbs = ref([rootCrumb('personal')])
 
 const parentId = computed(() => crumbs.value[crumbs.value.length - 1].id)
 const selectedEntry = computed(() => entries.value.find(e => e.id === selected.value) || null)
@@ -215,6 +249,10 @@ const visibleFileActions = computed(() => {
 let listSeq = 0
 let linkSeq = 0
 let copyTimer = null
+// 双击进入目录的兜底：首次选中会让选中条插入布局、行整体下移，第二次点击可能落到列表头部/空白
+// 这里按「同一行 450ms 内的第二次点击」与「上一次点击行 + 450ms 内的任意列表点击」两种情形识别
+let lastPick = { id: null, at: 0 }
+let lastOpen = { id: null, at: 0 }
 
 function clearLink() {
   linkSeq++
@@ -229,16 +267,41 @@ function clearSelection() {
   clearLink()
 }
 
+// --- 范围切换（个人云 / 家庭云）---
+// 分段切换控件：roving tabindex + ←/→/Home/End，Enter/Space 由原生 button 触发 click
+const tabEls = []
+function setTabEl(el, i) { tabEls[i] = el }
+function switchScope(next) {
+  if (next === scope.value) return
+  scope.value = next
+  crumbs.value = [rootCrumb(next)]
+  // reload() 内会 clearSelection()（清选中 + 直链，并使在途直链请求失效）、清 error、作废旧列表请求
+  reload()
+}
+function onTabKey(e, i) {
+  const n = SCOPES.length
+  let next = -1
+  if (e.key === 'ArrowRight') next = (i + 1) % n
+  else if (e.key === 'ArrowLeft') next = (i - 1 + n) % n
+  else if (e.key === 'Home') next = 0
+  else if (e.key === 'End') next = n - 1
+  if (next < 0 || next === i) return
+  e.preventDefault()
+  switchScope(SCOPES[next].id)
+  nextTick(() => tabEls[next]?.focus?.())
+}
+
 async function reload() {
   const seq = ++listSeq
   const target = parentId.value
+  lastPick = { id: null, at: 0 }
   clearSelection()
   error.value = ''
   entries.value = []
   loading.value = true
   setHeaderSub('')
   try {
-    const list = await api.listFiles(target)
+    const list = await api.listFiles(target, scope.value)
     if (seq !== listSeq) return
     entries.value = Array.isArray(list) ? list : []
     setHeaderSub(entries.value.length ? `${entries.value.length} 项` : '')
@@ -261,6 +324,10 @@ onBeforeUnmount(() => {
 
 function open(f) {
   if (!f.is_dir) return
+  // 去重：点击配对判定与原生 dblclick 可能同时命中同一次操作，同一目录只入栈一次
+  const now = Date.now()
+  if (lastOpen.id === f.id && now - lastOpen.at < 600) return
+  lastOpen = { id: f.id, at: now }
   crumbs.value.push({ id: f.id, name: f.name })
   reload()
 }
@@ -277,6 +344,35 @@ function select(f) {
   clearLink()
 }
 
+// 列表区域统一处理点击：行内点击=选中（快速两次=进入目录）；行外点击=沿用上一次点击行的双击意图
+function onPanelClick(e) {
+  const t = e.target
+  if (!t || !t.closest) return
+  const rowEl = t.closest('.row')
+  const now = Date.now()
+  if (rowEl) {
+    const id = rowEl.dataset.id
+    const f = entries.value.find(x => x.id === id)
+    if (!f) return
+    const dbl = lastPick.id === id && now - lastPick.at < 450
+    lastPick = dbl ? { id: null, at: 0 } : { id, at: now }
+    if (dbl) {
+      open(f)
+      return
+    }
+    select(f)
+    return
+  }
+  // 其余交互控件（范围切换/面包屑/刷新/选中条按钮/链接）不参与双击判定
+  if (t.closest('button, a, input, [role="menu"]')) return
+  // 第二次点击落到被下推后的列头/空白/选中条：仍视作对上一次点击行的双击
+  if (lastPick.id && now - lastPick.at < 450) {
+    const f = entries.value.find(x => x.id === lastPick.id)
+    lastPick = { id: null, at: 0 }
+    if (f) open(f)
+  }
+}
+
 async function downloadSelected() {
   const target = selectedEntry.value
   if (!target || target.is_dir) return
@@ -286,7 +382,7 @@ async function downloadSelected() {
   linkLoading.value = true
   error.value = ''
   try {
-    const r = await api.downloadUrl(target.id)
+    const r = await api.downloadUrl(target.id, scope.value)
     if (seq !== linkSeq) return
     directUrl.value = r.url
   } catch (e) {
@@ -328,17 +424,66 @@ watch(selectedEntry, (entry) => {
 <style scoped>
 .files { display: flex; flex-direction: column; position: relative; }
 
-/* 面包屑行：高 28、无边框、与内容间距 10 */
+/* 顶部工具条：范围切换 + 面包屑；与内容间距 10 */
+.file-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  margin-bottom: 10px;
+  flex-shrink: 0;
+}
+
+/* 范围切换：L2 内嵌容器（白 .42 + 1px line + r10），选中项 L3 白底 + 微阴影 */
+.scope-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 30px;
+  padding: 2px;
+  flex-shrink: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.42);
+}
+.scope-tab {
+  height: 24px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-3);
+  line-height: 1;
+  transition: background var(--dur-1, 150ms), color var(--dur-1, 150ms), box-shadow var(--dur-1, 150ms);
+}
+.scope-tab:hover { background: rgba(255, 255, 255, 0.62); color: var(--ink); }
+.scope-tab.on {
+  background: #fff;
+  color: var(--ink);
+  font-weight: 620;
+  box-shadow: 0 1px 3px rgba(14, 31, 56, 0.12);
+}
+.scope-tab.on:hover { background: #fff; }
+.scope-tab:focus-visible { box-shadow: 0 0 0 2px rgba(11, 99, 246, 0.35); }
+
+/* 面包屑行：高 28、无边框 */
 .crumbs-row {
   display: flex;
   align-items: center;
   gap: 2px;
+  flex: 1;
+  min-width: 0;
   min-height: 28px;
-  margin-bottom: 10px;
-  flex-shrink: 0;
+  flex-shrink: 1;
 }
 .crumbs-spacer { flex: 1; min-width: 8px; }
 .crumb {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
   border: none;
   background: transparent;
   padding: 2px 4px;
@@ -346,6 +491,8 @@ watch(selectedEntry, (entry) => {
   font-size: 12.5px;
   color: var(--ink-2);
   line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .crumb:hover { background: rgba(255, 255, 255, 0.5); border-color: transparent; color: var(--ink); }
 .crumb.current { color: var(--ink); font-weight: 620; cursor: default; }
@@ -577,6 +724,9 @@ watch(selectedEntry, (entry) => {
 
 @media (max-width: 640px) {
   .hint-2, .sep-dot { display: none; }
+  /* 窄屏：范围切换独占一行，面包屑整行可用，避免 390px 横向溢出 */
+  .file-bar { flex-wrap: wrap; row-gap: 8px; }
+  .crumbs-row { flex: 1 1 100%; }
 }
 
 @keyframes sel-float-in {
@@ -593,5 +743,7 @@ watch(selectedEntry, (entry) => {
   .crumb-refresh { width: 44px; height: 44px; }
   .crumb { padding: 6px 6px; }
   .row { height: 48px; }
+  .scope-switch { height: 36px; }
+  .scope-tab { height: 30px; padding: 0 12px; }
 }
 </style>

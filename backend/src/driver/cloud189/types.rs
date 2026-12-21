@@ -196,6 +196,66 @@ pub(super) struct FileItem {
     pub last_op_time: String,
 }
 
+// ---- 家庭云响应（路径 /family/*，使用家庭云独立会话签名）----
+
+/// 家庭列表：GET /family/manage/getFamilyList.action
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct FamilyListResp {
+    #[serde(
+        default,
+        rename = "familyInfoResp",
+        deserialize_with = "de_null_default"
+    )]
+    pub family_info_resp: Vec<FamilyInfoItem>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct FamilyInfoItem {
+    /// familyId 上游可能返回数字或字符串
+    #[serde(default, rename = "familyId", deserialize_with = "de_string")]
+    pub family_id: String,
+    #[serde(default, rename = "remarkName", deserialize_with = "de_string")]
+    pub remark_name: String,
+}
+
+/// 家庭云文件列表：GET /family/file/listFiles.action
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct FamilyListFilesResp {
+    #[serde(default, rename = "fileListAO", deserialize_with = "de_null_default")]
+    pub file_list_ao: FamilyFileListAo,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct FamilyFileListAo {
+    #[serde(default, rename = "folderList", deserialize_with = "de_null_default")]
+    pub folder_list: Vec<FamilyFolderItem>,
+    #[serde(default, rename = "fileList", deserialize_with = "de_null_default")]
+    pub file_list: Vec<FamilyFileItem>,
+}
+
+/// 家庭云目录项：ID 是 18 位数字字符串（可能以数字或字符串形式返回）
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct FamilyFolderItem {
+    #[serde(default, deserialize_with = "de_string")]
+    pub id: String,
+    #[serde(default, deserialize_with = "de_string")]
+    pub name: String,
+    #[serde(default, rename = "lastOpTime", deserialize_with = "de_string")]
+    pub last_op_time: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct FamilyFileItem {
+    #[serde(default, deserialize_with = "de_string")]
+    pub id: String,
+    #[serde(default, deserialize_with = "de_string")]
+    pub name: String,
+    #[serde(default, deserialize_with = "de_i64")]
+    pub size: i64,
+    #[serde(default, rename = "lastOpTime", deserialize_with = "de_string")]
+    pub last_op_time: String,
+}
+
 #[derive(Debug, Default, Deserialize)]
 pub(super) struct CapacityInfoResp {
     #[serde(default = "default_neg_one", deserialize_with = "de_i64")]
