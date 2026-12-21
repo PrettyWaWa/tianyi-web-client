@@ -44,6 +44,15 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  plugin-store:
+    name: Plugin store index
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Validate store index and plugin entries
+        run: node plugin-store/validate.mjs
+
   backend:
     name: Backend (${{ matrix.os }})
     needs: frontend

@@ -121,7 +121,6 @@ import AppToast from './components/AppToast.vue'
 import UploadTray from './components/UploadTray.vue'
 import CapacityPill from './components/CapacityPill.vue'
 import {
-  installBuiltinPlugins,
   views as pluginViews,
   drawerPanels,
   headerActions,
@@ -134,8 +133,7 @@ import { resetUploadQueue } from './store/upload'
 import { clearToasts, toast as pushToast } from './store/toast'
 import { headerMeta, popEscTop, runEscFallback, setHeaderSub } from './store/shell'
 
-// 内置插件（幂等）：须在读取初始 hash 之前完成，保证插件视图可被识别
-installBuiltinPlugins()
+// 内置插件与本地已安装的商店插件已在 main.js 挂载前完成注册（幂等，此处不再重复调用）
 
 const CORE_COMPONENTS = {
   files: markRaw(FilesView),

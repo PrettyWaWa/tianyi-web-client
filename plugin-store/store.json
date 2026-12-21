@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "name": "天翼云盘网页客户端插件商店",
+  "updated": "2026-12-21",
+  "plugins": [
+    {
+      "id": "copy-name",
+      "name": "复制文件名",
+      "version": "1.0.0",
+      "description": "在文件 / 文件夹右键菜单的插件分组增加「复制文件名」，一键把名称复制到剪贴板。",
+      "author": "tianyi-web-client",
+      "homepage": "https://github.com/PrettyWaWa/tianyi-web-client/tree/main/plugin-store/plugins/copy-name",
+      "tags": ["文件", "效率"],
+      "icon": ["M9 9h10v10H9z", "M5 15V5h10"],
+      "entry": "plugins/copy-name/plugin.js",
+      "sha256": "fe479868385da4a81ad87a2067bfa1331948264068ef3719f02eb14f25f43444"
+    },
+    {
+      "id": "quick-note",
+      "name": "随手便签",
+      "version": "1.0.0",
+      "description": "在侧栏添加「便签」视图，随手记录临时文本；内容自动保存在本机，卸载插件时一并清除。",
+      "author": "tianyi-web-client",
+      "homepage": "https://github.com/PrettyWaWa/tianyi-web-client/tree/main/plugin-store/plugins/quick-note",
+      "tags": ["视图", "工具"],
+      "icon": [
+        "M6 4.5h12A1.5 1.5 0 0 1 19.5 6v12a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 18V6A1.5 1.5 0 0 1 6 4.5Z",
+        "M8 9h8M8 12.5h8M8 16h4.5"
+      ],
+      "entry": "plugins/quick-note/plugin.js",
+      "sha256": "b6fb35795b95eb531bdf5dbb3575d603ff77ba208037fc8f952698bbc8f6991a"
+    }
+  ]
+}
