@@ -45,10 +45,14 @@
       <div class="queue-head">
         <div class="queue-title">
           <h2>上传队列</h2>
-          <span v-if="tasks.length" class="queue-count">{{ tasks.length }} 个文件</span>
+          <span v-if="tasks.length" class="queue-count">{{ summaryText }}</span>
         </div>
-        <button v-if="tasks.length" type="button" class="ghost clear" @click="tasks = []">清空</button>
+        <div v-if="tasks.length" class="queue-actions">
+          <button v-if="activeCount" type="button" class="ghost clear" @click="cancelAllUploads">全部取消</button>
+          <button v-if="finishedCount" type="button" class="ghost clear" @click="clearFinishedUploads">清除已完成</button>
+        </div>
       </div>
+      <p v-if="activeCount" class="queue-hint">上传在后台继续，切换到其他页面不会中断。</p>
 
       <div v-if="!tasks.length" class="empty">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7.5 12 4l8 3.5-8 3.5-8-3.5Zm0 0V16l8 4 8-4V7.5M12 11v9" /></svg>
@@ -59,13 +63,50 @@
       </div>
 
       <ul v-else class="task-list">
-        <li v-for="t in tasks" :key="t.id" class="task">
-          <svg class="ticon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M13.5 3H6.5A2.5 2.5 0 0 0 4 5.5v13A2.5 2.5 0 0 0 6.5 21h11a2.5 2.5 0 0 0 2.5-2.5V9.5zM13.5 3v5a1.5 1.5 0 0 0 1.5 1.5h5" />
-          </svg>
-          <span class="tname" :title="t.name">{{ t.name }}</span>
-          <span class="tsize">{{ formatBytes(t.size) }}</span>
-          <span class="state">待上传</span>
+        <li v-for="t in tasks" :key="t.id" class="task" :class="t.status">
+          <span class="ticon-wrap" :class="iconTone(t)">
+            <svg v-if="t.status === 'done' && t.rapid" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12L13 2Z" /></svg>
+            <svg v-else-if="t.status === 'done'" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
+            <svg v-else-if="t.status === 'error'" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v5m0 3.2v.1M12 3.5 2.8 19.5h18.4L12 3.5Z" /></svg>
+            <svg v-else-if="t.status === 'canceled'" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+            <svg v-else viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 3H6.5A2.5 2.5 0 0 0 4 5.5v13A2.5 2.5 0 0 0 6.5 21h11a2.5 2.5 0 0 0 2.5-2.5V9.5zM13.5 3v5a1.5 1.5 0 0 0 1.5 1.5h5" /></svg>
+          </span>
+
+          <div class="tbody">
+            <div class="trow">
+              <span class="tname" :title="t.name">{{ t.name }}</span>
+              <span class="tsize">{{ formatBytes(t.size) }}</span>
+              <span class="state" :class="stateClass(t)">{{ stateLabel(t) }}</span>
+              <div class="tactions">
+                <button
+                  v-if="isTaskActive(t)"
+                  type="button" class="mini ghost" @click="cancelUpload(t.id)"
+                >取消</button>
+                <button
+                  v-if="t.status === 'error' || t.status === 'canceled'"
+                  type="button" class="mini ghost" @click="retryUpload(t.id)"
+                >重试</button>
+                <button
+                  v-if="!isTaskActive(t)"
+                  type="button" class="mini ghost subtle" @click="removeUpload(t.id)"
+                >移除</button>
+              </div>
+            </div>
+
+            <div class="tprogress">
+              <div
+                class="bar" :class="barTone(t)"
+                role="progressbar"
+                :aria-label="`${t.name} 上传进度`"
+                aria-valuemin="0" aria-valuemax="100"
+                :aria-valuenow="percent(t)"
+              ><i :style="{ width: percent(t) + '%' }"></i></div>
+              <span class="tmeta">{{ metaText(t) }}</span>
+            </div>
+
+            <p v-if="t.status === 'error' && t.error" class="tnote danger">{{ t.error }}</p>
+            <p v-else-if="t.status === 'done' && t.resultName" class="tnote warn">同名文件已存在，已保存为「{{ t.resultName }}」</p>
+          </div>
         </li>
       </ul>
     </section>
@@ -76,11 +117,28 @@
 import { computed, ref } from 'vue'
 import { primaryScope } from '../store/capacity'
 import { formatBytes } from '../utils/format'
+import {
+  uploadStore,
+  addUploadFiles,
+  cancelUpload,
+  retryUpload,
+  removeUpload,
+  clearFinishedUploads,
+  cancelAllUploads,
+  isTaskActive
+} from '../store/upload'
 
 const dragging = ref(false)
-const tasks = ref([])
 const inputRef = ref(null)
-let nextId = 1
+
+const tasks = computed(() => uploadStore.tasks)
+const activeCount = computed(() => tasks.value.filter((t) => isTaskActive(t)).length)
+const finishedCount = computed(() => tasks.value.length - activeCount.value)
+const summaryText = computed(() => {
+  const parts = [`${tasks.value.length} 个文件`]
+  if (activeCount.value) parts.push(`${activeCount.value} 个进行中`)
+  return parts.join(' · ')
+})
 
 // 与侧栏卡/环/胶囊同源：已融合读合计 free，未融合读 primaryScope（个人云池）free
 const freeText = computed(() => {
@@ -91,15 +149,68 @@ const freeText = computed(() => {
 
 function pickFiles() { inputRef.value?.click() }
 function onPick(e) {
-  addTasks([...e.target.files])
+  addUploadFiles(e.target.files, { scope: 'personal', parentId: '-11' })
   e.target.value = ''
 }
 function onDrop(e) {
   dragging.value = false
-  addTasks([...e.dataTransfer.files])
+  addUploadFiles(e.dataTransfer.files, { scope: 'personal', parentId: '-11' })
 }
-function addTasks(files) {
-  tasks.value.push(...files.map(f => ({ id: nextId++, name: f.name, size: f.size })))
+
+function percent(t) {
+  const p = Number(t.progress) || 0
+  return Math.round(Math.max(0, Math.min(1, p)) * 100)
+}
+
+function stateLabel(t) {
+  switch (t.status) {
+    case 'queued': return '等待中'
+    case 'hashing': return '校验中'
+    case 'session': return '准备上传'
+    case 'uploading': return '上传中'
+    case 'committing': return '提交中'
+    case 'done': return t.rapid ? '秒传完成' : '已完成'
+    case 'error': return '失败'
+    case 'canceled': return '已取消'
+    default: return ''
+  }
+}
+
+function metaText(t) {
+  switch (t.status) {
+    case 'queued': return '等待上传'
+    case 'hashing': return `校验 MD5 ${percent(t)}%`
+    case 'session': return '创建上传会话…'
+    case 'uploading':
+      return `已上传 ${formatBytes(t.uploadedBytes)} / ${formatBytes(t.size)}`
+    case 'committing': return '提交上传…'
+    case 'done': return t.rapid ? '云端已有相同文件，已秒传保存' : '已保存到个人云 · 根目录'
+    case 'error': return '上传未完成，可重试'
+    case 'canceled': return '已取消，可重试'
+    default: return ''
+  }
+}
+
+function iconTone(t) {
+  if (t.status === 'done') return 'ok'
+  if (t.status === 'error') return 'danger'
+  if (t.status === 'canceled') return 'muted'
+  return 'active'
+}
+
+function stateClass(t) {
+  if (t.status === 'done') return 'done'
+  if (t.status === 'error') return 'error'
+  if (t.status === 'canceled') return 'canceled'
+  if (t.status === 'queued') return 'queued'
+  return 'on'
+}
+
+function barTone(t) {
+  if (t.status === 'done') return 'done'
+  if (t.status === 'error') return 'error'
+  if (t.status === 'canceled') return 'canceled'
+  return ''
 }
 </script>
 
@@ -158,11 +269,13 @@ function addTasks(files) {
 .spec .v.num { font-variant-numeric: tabular-nums; }
 
 .queue { flex: 1; min-height: 180px; display: flex; flex-direction: column; gap: 10px; }
-.queue-head { display: flex; align-items: center; justify-content: space-between; padding: 0 2px; }
-.queue-title { display: flex; align-items: baseline; gap: 8px; }
-.queue-title h2 { font-size: 13.5px; font-weight: 620; }
-.queue-count { font-size: 12px; color: var(--ink-3); }
+.queue-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 2px; }
+.queue-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.queue-title h2 { font-size: 13.5px; font-weight: 620; white-space: nowrap; }
+.queue-count { font-size: 12px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.queue-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
 .clear { font-size: 12px; padding: 4px 8px; }
+.queue-hint { margin: -2px 2px 0; font-size: 11.5px; color: var(--ink-3); }
 
 .empty {
   flex: 1;
@@ -190,16 +303,35 @@ function addTasks(files) {
 }
 .task {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 12px 15px;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 13px 15px;
   border-bottom: 1px solid var(--line);
   font-size: 13px;
 }
 .task:last-child { border-bottom: none; }
-.ticon { width: 17px; height: 17px; flex-shrink: 0; fill: none; stroke: var(--ink-3); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.tname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.ticon-wrap {
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  margin-top: 1px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.ticon-wrap svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.ticon-wrap.ok { background: rgba(18, 128, 92, 0.12); color: var(--ok); }
+.ticon-wrap.danger { background: var(--danger-soft); color: var(--danger); }
+.ticon-wrap.muted { background: rgba(14, 31, 56, 0.06); color: var(--ink-3); }
+
+.tbody { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 7px; }
+.trow { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.tname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 520; }
 .tsize { flex-shrink: 0; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+
 .state {
   flex-shrink: 0;
   padding: 3px 9px;
@@ -208,6 +340,56 @@ function addTasks(files) {
   color: var(--accent-strong);
   font-size: 11.5px;
   font-weight: 550;
+  white-space: nowrap;
+}
+.state.done { background: rgba(18, 128, 92, 0.12); color: var(--ok); }
+.state.error { background: var(--danger-soft); color: var(--danger); }
+.state.canceled { background: rgba(14, 31, 56, 0.06); color: var(--ink-3); }
+.state.queued { background: rgba(14, 31, 56, 0.06); color: var(--ink-2); }
+
+.tactions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
+.mini { font-size: 11.5px; padding: 3px 7px; border-radius: 7px; }
+.mini.subtle { color: var(--ink-3); }
+.mini.subtle:hover { color: var(--ink-2); }
+
+.tprogress { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.bar {
+  flex: 1;
+  min-width: 60px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(14, 31, 56, 0.08);
+  overflow: hidden;
+}
+.bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 180ms ease;
+}
+.bar.done i { background: var(--ok); }
+.bar.error i { background: var(--danger); }
+.bar.canceled i { background: rgba(14, 31, 56, 0.28); }
+/* 校验 / 创建会话 / 提交等无字节进度阶段：轻微流动提示进行中 */
+.task.hashing .bar i, .task.session .bar i, .task.committing .bar i { opacity: 0.72; }
+.task.hashing .bar, .task.session .bar, .task.committing .bar { background-image: linear-gradient(90deg, transparent 0, rgba(11, 99, 246, 0.12) 50%, transparent 100%); background-size: 140px 100%; background-repeat: no-repeat; animation: bar-slide 1.15s ease-in-out infinite; }
+@keyframes bar-slide {
+  0% { background-position: -140px 0; }
+  100% { background-position: calc(100% + 140px) 0; }
+}
+.tmeta { flex-shrink: 0; font-size: 11.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.tnote { font-size: 11.5px; line-height: 1.5; word-break: break-all; }
+.tnote.danger { color: var(--danger); }
+.tnote.warn { color: var(--warn); }
+.tnote + .tprogress { margin-top: 0; }
+
+.task.error .tbody, .task.canceled .tbody { gap: 6px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .bar i { transition: none; }
+  .task.hashing .bar, .task.session .bar, .task.committing .bar { animation: none; }
 }
 
 @media (max-width: 820px) {
@@ -223,5 +405,11 @@ function addTasks(files) {
   .spec:last-child { border-bottom: none; }
   .drop { padding: 32px 16px 30px; }
   .tsize { display: none; }
+  .task { padding: 12px 12px; gap: 9px; }
+  .tmeta { white-space: normal; text-align: right; max-width: 52%; }
+  .tprogress { align-items: flex-start; }
+  .bar { margin-top: 6px; }
+  .state { order: 3; }
+  .tactions { order: 4; }
 }
 </style>

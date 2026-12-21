@@ -103,22 +103,46 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ parts })
     }),
-  // 后端中转上传单个分片（直传兜底）：blob 为分片原始字节；md5Base64 与申请地址时一致
-  uploadPartProxy: async (sessionId, partNumber, md5Base64, blob) => {
-    const res = await fetch(
-      `${BASE}/api/upload/session/${encodeURIComponent(sessionId)}/part/${partNumber}?md5=${encodeURIComponent(md5Base64)}`,
-      {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/octet-stream' },
-        body: blob
+  // 后端中转上传单个分片（直传兜底）：blob 为分片原始字节；md5Base64 与申请地址时一致。
+  // 用 XHR 以便拿到真实上传进度（fetch 上传不支持 progress）；signal 可中止。
+  uploadPartProxy: (sessionId, partNumber, md5Base64, blob, { signal, onProgress } = {}) => {
+    const url = `${BASE}/api/upload/session/${encodeURIComponent(sessionId)}/part/${partNumber}?md5=${encodeURIComponent(md5Base64)}`
+    return new Promise((resolve, reject) => {
+      const abortErr = () => new DOMException('上传已取消', 'AbortError')
+      if (signal?.aborted) { reject(abortErr()); return }
+      const xhr = new XMLHttpRequest()
+      xhr.open('PUT', url)
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream')
+      xhr.responseType = 'text'
+      const onAbort = () => xhr.abort()
+      signal?.addEventListener('abort', onAbort, { once: true })
+      const cleanup = () => signal?.removeEventListener('abort', onAbort)
+      if (typeof onProgress === 'function') {
+        xhr.upload.onprogress = (e) => {
+          if (e.lengthComputable && e.total > 0) onProgress(e.loaded / e.total)
+        }
       }
-    )
-    const body = await res.json().catch(() => ({}))
-    if (!res.ok) {
-      const err = body?.error
-      throw new ApiError(err?.code || `HTTP_${res.status}`, err?.message || `请求失败 ${res.status}`, res.status)
-    }
-    return body
+      xhr.onload = () => {
+        cleanup()
+        let body = {}
+        try { body = JSON.parse(xhr.responseText || '{}') } catch { /* 非 JSON 响应按状态码处理 */ }
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve(body)
+        } else {
+          const err = body?.error
+          reject(new ApiError(err?.code || `HTTP_${xhr.status}`, err?.message || `请求失败 ${xhr.status}`, xhr.status))
+        }
+      }
+      xhr.onerror = () => {
+        cleanup()
+        reject(new ApiError('NETWORK_ERROR', '网络异常，请检查连接后重试', 0))
+      }
+      xhr.onabort = () => {
+        cleanup()
+        reject(abortErr())
+      }
+      xhr.send(blob)
+    })
   },
   // 提交上传：分片全部上传完成后调用；成功后会话立即失效，返回新文件条目（FileEntry）
   commitUploadSession: (sessionId) =>

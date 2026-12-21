@@ -129,6 +129,7 @@ import {
   closeDrawer
 } from './plugins/registry'
 import { ensureCapacity, resetCapacity } from './store/capacity'
+import { resetUploadQueue } from './store/upload'
 import { clearToasts, toast as pushToast } from './store/toast'
 import { headerMeta, popEscTop, runEscFallback, setHeaderSub } from './store/shell'
 
@@ -316,6 +317,7 @@ watch(
       return
     }
     resetCapacity()
+    resetUploadQueue()
     clearToasts()
     setHeaderSub('')
     drawerState.open = false

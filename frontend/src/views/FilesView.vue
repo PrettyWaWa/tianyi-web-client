@@ -304,6 +304,7 @@ import { formatBytes } from '../utils/format'
 import { fileActions, openDrawer, closeDrawer } from '../plugins/registry'
 import { toast as pushToast } from '../store/toast'
 import { refreshCapacity } from '../store/capacity'
+import { uploadStore } from '../store/upload'
 import { clearEscFallback, pushEsc, setHeaderSub, setEscFallback } from '../store/shell'
 import MoreMenu from '../components/MoreMenu.vue'
 
@@ -501,6 +502,41 @@ async function reload() {
 }
 
 onMounted(reload)
+
+// 上传完成时静默刷新当前目录（不打断选中/滚动）；上传目标固定为个人云根目录
+let pendingSoftReload = false
+async function softReload() {
+  if (loading.value) {
+    pendingSoftReload = true
+    return
+  }
+  pendingSoftReload = false
+  const target = parentId.value
+  const curScope = scope.value
+  const seq = ++listSeq
+  try {
+    const list = await api.listFiles(target, curScope)
+    if (seq !== listSeq) return
+    entries.value = Array.isArray(list) ? list : []
+    if (selected.value && !entries.value.some((e) => e.id === selected.value)) clearSelection()
+    setHeaderSub(entries.value.length ? `${entries.value.length} 项` : '')
+  } catch {
+    // 静默失败：保留现有列表，用户手动刷新/切换目录时再取
+  }
+}
+watch(
+  () => uploadStore.completedSeq,
+  () => {
+    if (scope.value === 'personal' && parentId.value === '-11') softReload()
+  }
+)
+watch(loading, (v) => {
+  if (!v && pendingSoftReload) {
+    pendingSoftReload = false
+    if (scope.value === 'personal' && parentId.value === '-11') softReload()
+  }
+})
+
 onBeforeUnmount(() => {
   listSeq++
   linkSeq++
