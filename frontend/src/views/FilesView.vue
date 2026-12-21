@@ -1,5 +1,5 @@
 <template>
-  <div class="page-body files" @click="onPanelClick">
+  <div class="page-body files" @click="onPanelClick" @contextmenu="onContextMenu">
     <!-- 顶部：范围切换（个人云 / 家庭云）+ 面包屑；≤640 自动折成两行，避免窄屏挤压/溢出 -->
     <div class="file-bar">
       <div class="scope-switch" role="tablist" aria-label="文件范围">
@@ -322,6 +322,32 @@
         </div>
       </div>
     </Teleport>
+
+    <!-- 右键菜单：文件/文件夹行与空白区域 -->
+    <Teleport to="body">
+      <div
+        v-if="ctxMenu"
+        ref="ctxEl"
+        class="ctx-menu"
+        role="menu"
+        :aria-label="ctxMenu.entryId ? '文件操作' : '目录操作'"
+        :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }"
+        @contextmenu.prevent
+        @keydown="onCtxKeydown"
+      >
+        <template v-for="(a, i) in ctxMenu.items" :key="a.key || `sep-${i}`">
+          <div v-if="a.divider" class="ctx-sep" role="separator"></div>
+          <button
+            v-else
+            type="button"
+            role="menuitem"
+            class="ctx-item"
+            :class="{ danger: a.danger }"
+            @click="runCtxItem(a)"
+          >{{ a.label }}</button>
+        </template>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -521,6 +547,117 @@ const menuActions = computed(() => {
   ]
 })
 
+// ---- 右键菜单（行=文件操作，空白区=目录操作）----
+const ctxEl = ref(null)
+const ctxMenu = ref(null)
+let offCtxEsc = null
+
+function entryMenuItems(entry) {
+  const base = menuActions.value
+  const items = []
+  if (!entry.is_dir) {
+    items.push({ key: 'builtin:download', builtin: true, id: 'download', label: '获取直链', run: () => downloadSelected() })
+  }
+  const del = base.find((a) => a.id === 'delete')
+  items.push(...base.filter((a) => a.id !== 'delete'))
+  if (del) items.push({ key: 'sep', divider: true }, del)
+  return items
+}
+
+function blankMenuItems() {
+  return [
+    { key: 'blank:upload', builtin: true, id: 'upload', label: '上传文件', run: () => pickUploadFiles() },
+    { key: 'blank:mkdir', builtin: true, id: 'mkdir', label: '新建文件夹', run: () => openMkdirDialog() },
+    { key: 'sep', divider: true },
+    { key: 'blank:refresh', builtin: true, id: 'refresh', label: '刷新', run: () => reload() }
+  ]
+}
+
+function onCtxDocDown(e) {
+  if (ctxEl.value && ctxEl.value.contains(e.target)) return
+  closeContextMenu()
+}
+
+function closeContextMenu() {
+  if (!ctxMenu.value) return
+  ctxMenu.value = null
+  document.removeEventListener('mousedown', onCtxDocDown, true)
+  document.removeEventListener('scroll', closeContextMenu, true)
+  window.removeEventListener('resize', closeContextMenu)
+  window.removeEventListener('blur', closeContextMenu)
+  if (offCtxEsc) { offCtxEsc(); offCtxEsc = null }
+}
+
+function onContextMenu(e) {
+  if (dialog.value) return
+  const t = e.target
+  if (!t || !t.closest) return
+  if (t.closest('input, textarea, [contenteditable="true"]')) return
+  const rowEl = t.closest('.row')
+  if (rowEl) {
+    const entry = entries.value.find((x) => x.id === rowEl.dataset.id)
+    if (!entry) return
+    e.preventDefault()
+    select(entry)
+    openContextMenu(e.clientX, e.clientY, entryMenuItems(entry), entry.id)
+    return
+  }
+  // 仅列表/空白区域（.content）响应；工具条、选中条、链接条保留原生菜单
+  if (t.closest('.content')) {
+    e.preventDefault()
+    openContextMenu(e.clientX, e.clientY, blankMenuItems(), null)
+  }
+}
+
+function openContextMenu(x, y, items, entryId) {
+  closeContextMenu()
+  if (!items.length) return
+  ctxMenu.value = { x, y, items, entryId }
+  document.addEventListener('mousedown', onCtxDocDown, true)
+  document.addEventListener('scroll', closeContextMenu, true)
+  window.addEventListener('resize', closeContextMenu)
+  window.addEventListener('blur', closeContextMenu)
+  offCtxEsc = pushEsc(() => closeContextMenu())
+  nextTick(() => {
+    const el = ctxEl.value
+    if (!el) return
+    // 按实际渲染尺寸做视口边界修正，避免菜单被右/下边缘裁切
+    const rect = el.getBoundingClientRect()
+    const maxX = window.innerWidth - rect.width - 8
+    const maxY = window.innerHeight - rect.height - 8
+    ctxMenu.value.x = Math.max(8, Math.min(x, maxX))
+    ctxMenu.value.y = Math.max(8, Math.min(y, maxY))
+    el.querySelector('.ctx-item')?.focus?.({ preventScroll: true })
+  })
+}
+
+function onCtxKeydown(e) {
+  const items = [...(ctxEl.value?.querySelectorAll('.ctx-item') || [])]
+  if (!items.length) return
+  const i = items.indexOf(document.activeElement)
+  if (e.key === 'ArrowDown') {
+    e.preventDefault()
+    items[(i + 1) % items.length].focus()
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault()
+    items[(i - 1 + items.length) % items.length].focus()
+  } else if (e.key === 'Home') {
+    e.preventDefault()
+    items[0].focus()
+  } else if (e.key === 'End') {
+    e.preventDefault()
+    items[items.length - 1].focus()
+  } else if (e.key === 'Tab') {
+    closeContextMenu()
+  }
+}
+
+function runCtxItem(item) {
+  if (!item || item.divider) return
+  closeContextMenu()
+  onMenuAction(item)
+}
+
 // 请求序号：只接受最新一次请求的响应，防止快速切换目录/选中文件时旧响应覆盖新状态
 let listSeq = 0
 let linkSeq = 0
@@ -649,6 +786,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('dragleave', onWindowDragLeave)
   window.removeEventListener('drop', onWindowDrop)
   window.removeEventListener('keydown', onDragKey)
+  closeContextMenu()
 })
 
 function open(f) {
@@ -1053,6 +1191,55 @@ watch(selectedEntry, (entry) => {
 .upload-btn:hover { background: rgba(255, 255, 255, 0.55); color: var(--ink); }
 .new-folder .icon,
 .upload-btn .icon { width: 15px; height: 15px; }
+
+/* 右键菜单（Teleport 到 body） */
+.ctx-menu {
+  position: fixed;
+  z-index: 9;
+  min-width: 168px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-radius: 12px;
+  background: #fff;
+  border: 1px solid var(--line);
+  box-shadow: 0 12px 34px rgba(24, 44, 84, 0.18), 0 2px 6px rgba(14, 31, 56, 0.06);
+  animation: ctx-in 130ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.ctx-item {
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+.ctx-item:hover,
+.ctx-item:focus-visible {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  border-color: transparent;
+  outline: none;
+}
+.ctx-item.danger { color: var(--danger); }
+.ctx-item.danger:hover,
+.ctx-item.danger:focus-visible { background: var(--danger-soft); color: var(--danger); }
+.ctx-sep { height: 1px; margin: 4px 6px; background: var(--line); }
+@keyframes ctx-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (pointer: coarse) {
+  .ctx-item { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ctx-menu { animation: none; }
+}
 
 /* 拖拽上传遮罩（Teleport 到 body） */
 .drop-overlay {
