@@ -134,15 +134,6 @@
       </div>
     </div>
 
-    <div v-if="directUrl" class="link-bar">
-      <div class="link-info">
-        <span class="link-label">下载直链</span>
-        <a :href="directUrl" target="_blank" rel="noopener" :title="directUrl">{{ directUrl }}</a>
-      </div>
-      <a class="link-dl" :href="directUrl" target="_blank" rel="noopener">下载</a>
-      <button type="button" class="ghost" @click="copy">{{ copied ? '已复制' : '复制链接' }}</button>
-    </div>
-
     <footer class="foot-hint">
       <span>双击文件夹进入</span>
       <span class="sep-dot">·</span>
@@ -165,7 +156,7 @@
         class="primary"
         :disabled="!canDownload || linkLoading"
         :title="canDownload ? '获取所选文件的下载直链' : '请先选择一个文件（目录不支持直链）'"
-        @click="downloadSelected"
+        @click="downloadSelected()"
       >{{ linkLoading ? '获取中…' : '获取直链' }}</button>
     </div>
 
@@ -174,6 +165,7 @@
       <div v-if="dialog" class="modal-backdrop" @mousedown.self="closeDialog">
         <div
           class="modal"
+          :class="{ 'link-modal': dialog.type === 'link' }"
           role="dialog"
           aria-modal="true"
           :aria-label="dialogTitle"
@@ -280,6 +272,53 @@
               </button>
             </footer>
           </template>
+
+          <!-- 下载直链：弹窗展示直链，支持复制与下载 -->
+          <template v-else-if="dialog.type === 'link'">
+            <div class="modal-body">
+              <div class="link-file">
+                <svg class="ficon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M13.5 3H6.5A2.5 2.5 0 0 0 4 5.5v13A2.5 2.5 0 0 0 6.5 21h11a2.5 2.5 0 0 0 2.5-2.5V9.5zM13.5 3v5a1.5 1.5 0 0 0 1.5 1.5h5" />
+                </svg>
+                <div class="link-file-meta">
+                  <span class="link-file-name" :title="dialog.target.name">{{ dialog.target.name }}</span>
+                  <span class="link-file-size">{{ formatBytes(dialog.target.size) }}</span>
+                </div>
+              </div>
+
+              <div v-if="linkLoading" class="link-state" role="status">
+                <span class="link-spin" aria-hidden="true"></span>
+                正在获取下载直链…
+              </div>
+
+              <template v-else-if="directUrl">
+                <label class="field-label" for="link-url">下载直链</label>
+                <input
+                  id="link-url"
+                  ref="linkInputEl"
+                  class="field-input link-input"
+                  type="text"
+                  readonly
+                  :value="directUrl"
+                  :title="directUrl"
+                  @focus="$event.target.select()"
+                />
+                <p class="modal-sub">直链有有效期，失效后重新获取即可。</p>
+              </template>
+
+              <p v-else-if="!dialogError" class="modal-sub">暂未获取到下载直链。</p>
+
+              <p v-if="dialogError" class="modal-error" role="alert">{{ dialogError }}</p>
+            </div>
+            <footer class="modal-foot">
+              <button type="button" class="ghost" @click="closeDialog">关闭</button>
+              <template v-if="directUrl && !linkLoading">
+                <button type="button" class="ghost" @click="copyLink">{{ copied ? '已复制' : '复制链接' }}</button>
+                <a class="link-dl" :href="directUrl" target="_blank" rel="noopener">下载</a>
+              </template>
+              <button v-else-if="dialogError && !linkLoading" type="button" class="primary" @click="loadLink">重试</button>
+            </footer>
+          </template>
         </div>
       </div>
     </Teleport>
@@ -357,6 +396,7 @@ const selected = ref(null)
 const directUrl = ref('')
 const linkLoading = ref(false)
 const copied = ref(false)
+const linkInputEl = ref(null)
 const crumbs = ref([rootCrumb('personal')])
 
 // ---- 文件操作弹窗状态（新建 / 重命名 / 删除 / 移动·复制）----
@@ -443,6 +483,7 @@ const dialogTitle = computed(() => {
   if (d.type === 'rename') return '重命名'
   if (d.type === 'delete') return '删除确认'
   if (d.type === 'transfer') return d.mode === 'move' ? '移动到' : '复制到'
+  if (d.type === 'link') return '下载直链'
   return ''
 })
 
@@ -530,7 +571,7 @@ function entryMenuItems(entry) {
   const base = menuActions.value
   const items = []
   if (!entry.is_dir) {
-    items.push({ key: 'builtin:download', builtin: true, id: 'download', label: '获取直链', run: () => downloadSelected() })
+    items.push({ key: 'builtin:download', builtin: true, id: 'download', label: '获取直链', run: () => downloadSelected(entry) })
   }
   const del = base.find((a) => a.id === 'delete')
   items.push(...base.filter((a) => a.id !== 'delete'))
@@ -838,21 +879,31 @@ function onPanelClick(e) {
   }
 }
 
-async function downloadSelected() {
-  const target = selectedEntry.value
+// 获取直链：打开弹窗并在弹窗内加载（right-click 菜单传入 entry，移动端浮条取选中项）
+function downloadSelected(entry) {
+  const target = entry || selectedEntry.value
   if (!target || target.is_dir) return
+  openDialog({ type: 'link', target })
+  loadLink()
+}
+
+async function loadLink() {
+  const d = dialog.value
+  if (!d || d.type !== 'link') return
+  const target = d.target
   const seq = ++linkSeq
   directUrl.value = ''
   copied.value = false
+  if (copyTimer) { clearTimeout(copyTimer); copyTimer = null }
+  dialogError.value = ''
   linkLoading.value = true
-  error.value = ''
   try {
     const r = await api.downloadUrl(target.id, scope.value)
-    if (seq !== linkSeq) return
-    directUrl.value = r.url
+    if (seq !== linkSeq || dialog.value !== d) return
+    directUrl.value = r?.url || ''
   } catch (e) {
-    if (seq !== linkSeq) return
-    error.value = e?.message || '获取直链失败'
+    if (seq !== linkSeq || dialog.value !== d) return
+    dialogError.value = e?.message || '获取直链失败'
   } finally {
     if (seq === linkSeq) linkLoading.value = false
   }
@@ -890,6 +941,7 @@ function openDialog(cfg) {
 
 function closeDialog() {
   if (dialogBusy.value) return
+  const wasLink = dialog.value?.type === 'link'
   dialog.value = null
   dialogError.value = ''
   if (offDialogEsc) { offDialogEsc(); offDialogEsc = null }
@@ -897,6 +949,14 @@ function closeDialog() {
   browseCrumbs.value = []
   browseEntries.value = []
   browseLoading.value = false
+  if (wasLink) {
+    // 作废在途直链请求并清空弹窗内状态，避免下次打开闪现旧链接
+    linkSeq++
+    linkLoading.value = false
+    copied.value = false
+    directUrl.value = ''
+    if (copyTimer) { clearTimeout(copyTimer); copyTimer = null }
+  }
 }
 
 function openMkdirDialog() {
@@ -1065,14 +1125,18 @@ function runFileAction(action) {
   }
 }
 
-async function copy() {
+async function copyLink() {
+  if (!directUrl.value) return
   try {
     await navigator.clipboard.writeText(directUrl.value)
     copied.value = true
     if (copyTimer) clearTimeout(copyTimer)
     copyTimer = setTimeout(() => { copied.value = false; copyTimer = null }, 1600)
   } catch {
-    error.value = '复制失败，请手动选择链接复制'
+    dialogError.value = '复制失败，请手动选择链接复制'
+    await nextTick()
+    linkInputEl.value?.focus?.()
+    linkInputEl.value?.select?.()
   }
 }
 
@@ -1388,47 +1452,69 @@ watch(selectedEntry, (entry) => {
 .empty-title { margin-top: 12px; font-size: 13.5px; font-weight: 550; }
 .empty-sub { margin-top: 4px; font-size: 12px; color: var(--ink-3); }
 
-.link-bar {
-  margin-top: 10px;
-  padding: 9px 12px;
+/* ---- 下载直链弹窗 ---- */
+.modal.link-modal { width: min(480px, 100%); }
+.link-file {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+  padding: 10px 12px;
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.55);
   border: 1px solid var(--line);
-  box-shadow: 0 4px 16px rgba(14, 31, 56, 0.05);
-  flex-shrink: 0;
 }
-.link-info { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; }
-.link-label { flex-shrink: 0; font-size: 11px; letter-spacing: 0.04em; color: var(--ink-3); }
-.link-info a {
-  min-width: 0;
-  font-size: 12px;
-  color: var(--accent-strong);
-  text-decoration: none;
+.link-file .ficon { flex-shrink: 0; stroke: var(--accent); }
+.link-file-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.link-file-name {
+  font-size: 13px;
+  font-weight: 550;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.link-info a:hover { text-decoration: underline; }
-.link-bar button { flex-shrink: 0; font-size: 12px; padding: 5px 10px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.65); color: var(--ink); }
-.link-bar button:hover { background: #fff; }
-.link-dl {
+.link-file-size { font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.link-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 2px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+}
+.link-spin {
+  width: 14px;
+  height: 14px;
   flex-shrink: 0;
+  border-radius: 50%;
+  border: 2px solid rgba(11, 99, 246, 0.18);
+  border-top-color: var(--accent);
+  animation: link-spin 0.7s linear infinite;
+}
+@keyframes link-spin { to { transform: rotate(360deg); } }
+.link-input {
+  height: 34px;
+  font-size: 12px;
+  color: var(--ink-2);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  text-overflow: ellipsis;
+}
+.link-dl {
   display: inline-flex;
   align-items: center;
-  height: 28px;
-  padding: 0 12px;
-  border-radius: 8px;
-  background: var(--accent-soft);
-  border: 1px solid rgba(11, 99, 246, 0.2);
-  color: var(--accent-strong);
-  font-size: 12px;
+  justify-content: center;
+  height: 34px;
+  padding: 0 16px;
+  border-radius: 9px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 13px;
   font-weight: 550;
   text-decoration: none;
+  box-shadow: 0 6px 16px rgba(11, 99, 246, 0.24);
+  transition: background 0.15s;
 }
-.link-dl:hover { background: var(--accent-soft-2); text-decoration: none; }
+.link-dl:hover { background: var(--accent-strong); text-decoration: none; }
+.link-dl:focus-visible { outline: 2px solid rgba(11, 99, 246, 0.4); outline-offset: 2px; }
 
 /* ---- 文件操作弹窗（新建 / 重命名 / 删除确认 / 移动·复制目录选择）---- */
 .modal-backdrop {
@@ -1576,7 +1662,6 @@ button.danger-solid:disabled { opacity: 0.55; }
   .cols, .row, .sk-row { grid-template-columns: 22px minmax(0, 1fr) 78px; }
   .col-time, .time, .sk-time { display: none; }
   .list { padding-bottom: 64px; }
-  .link-info { flex-direction: column; align-items: flex-start; gap: 2px; }
 
   .sel-float {
     display: flex;
@@ -1621,6 +1706,7 @@ button.danger-solid:disabled { opacity: 0.55; }
   .sk { animation: none; }
   .sel-float { animation: none; }
   .modal-backdrop, .modal { animation: none; }
+  .link-spin { animation: none; border-top-color: rgba(11, 99, 246, 0.18); }
 }
 
 @media (pointer: coarse) {
