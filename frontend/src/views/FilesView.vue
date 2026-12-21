@@ -82,35 +82,6 @@
       </nav>
     </div>
 
-    <!-- ≥769 选中槽位：固定高度始终占位，未选中显示提示，选中后变为操作条（L3），列表不会被下推 -->
-    <div class="sel-slot" :class="{ active: !!selectedEntry }">
-      <template v-if="selectedEntry">
-        <span class="sel-name" :title="selectedEntry.name">{{ selectedEntry.name }}</span>
-        <span class="sel-size">{{ selectedEntry.is_dir ? '文件夹' : formatBytes(selectedEntry.size) }}</span>
-        <div class="sel-actions">
-          <MoreMenu
-            :actions="menuActions"
-            label="更多"
-            @run="onMenuAction"
-          />
-
-          <button
-            type="button"
-            class="primary"
-            :disabled="!canDownload || linkLoading"
-            :title="canDownload ? '获取所选文件的下载直链' : '请先选择一个文件（目录不支持直链）'"
-            @click="downloadSelected"
-          >
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1.2 1.2M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1.2-1.2" />
-            </svg>
-            {{ linkLoading ? '获取中…' : '获取直链' }}
-          </button>
-        </div>
-      </template>
-      <span v-else class="sel-hint">选中文件后可重命名、移动、复制、删除；右键查看更多操作</span>
-    </div>
-
     <div v-if="error" class="notice error" role="alert">
       <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
         <circle cx="12" cy="12" r="9" />
@@ -141,7 +112,7 @@
             class="row" :class="{ selected: selected === f.id }"
             :data-id="f.id"
             role="listitem" tabindex="0"
-            @dblclick="open(f)" @keydown.enter="open(f)"
+            @dblclick="open(f)" @keydown="onRowKeydown($event, f)"
           >
             <svg class="ficon" :class="{ dir: f.is_dir }" viewBox="0 0 24 24" aria-hidden="true">
               <path v-if="f.is_dir" d="M3.5 7.5A2.5 2.5 0 0 1 6 5h3.2c.6 0 1.2.25 1.7.7l1.1 1.1c.2.2.5.3.8.3H18a2.5 2.5 0 0 1 2.5 2.5v6.9A2.5 2.5 0 0 1 18 19H6a2.5 2.5 0 0 1-2.5-2.5z" />
@@ -175,7 +146,7 @@
     <footer class="foot-hint">
       <span>双击文件夹进入</span>
       <span class="sep-dot">·</span>
-      <span class="hint-2">选中文件后获取直链</span>
+      <span class="hint-2">右键文件可重命名、移动、复制、删除或获取直链</span>
     </footer>
 
     <!-- ≤768 浮动选中条：贴底，不占布局流 -->
@@ -601,14 +572,37 @@ function onContextMenu(e) {
     const entry = entries.value.find((x) => x.id === rowEl.dataset.id)
     if (!entry) return
     e.preventDefault()
-    select(entry)
-    openContextMenu(e.clientX, e.clientY, entryMenuItems(entry), entry.id)
+    openEntryContextMenu(entry, e.clientX, e.clientY)
     return
   }
   // 仅列表/空白区域（.content）响应；工具条、选中条、链接条保留原生菜单
   if (t.closest('.content')) {
     e.preventDefault()
     openContextMenu(e.clientX, e.clientY, blankMenuItems(), null)
+  }
+}
+
+function openEntryContextMenu(entry, x, y) {
+  if (!entry) return
+  select(entry)
+  openContextMenu(x, y, entryMenuItems(entry), entry.id)
+}
+
+function onRowKeydown(e, f) {
+  if (e.key === 'Enter') {
+    e.preventDefault()
+    open(f)
+    return
+  }
+  // 键盘呼出右键菜单：ContextMenu 键或 Shift+F10（与 Windows 资源管理器一致）
+  if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+    e.preventDefault()
+    const rect = e.currentTarget?.getBoundingClientRect?.()
+    openEntryContextMenu(
+      f,
+      rect ? Math.round(rect.left + 28) : 24,
+      rect ? Math.round(rect.bottom + 4) : 24
+    )
   }
 }
 
@@ -665,7 +659,7 @@ function runCtxItem(item) {
 let listSeq = 0
 let linkSeq = 0
 let copyTimer = null
-// 双击进入目录的兜底：选中槽位已固定占位不再推动列表，但两次快速点击可能一次落在行、一次落在空白/列头
+// 双击进入目录的兜底：两次快速点击可能一次落在行、一次落在空白/列头（选中不再改变布局）
 // 这里按「同一行 450ms 内的第二次点击」与「上一次点击行 + 450ms 内的任意列表点击」两种情形识别
 let lastPick = { id: null, at: 0 }
 let lastOpen = { id: null, at: 0 }
@@ -1292,57 +1286,7 @@ watch(selectedEntry, (entry) => {
   .drop-card { animation: none; }
 }
 
-/* ≥769 选中槽位：固定 40px 常驻占位（空态为提示行，选中态为 L3 操作条：白底 + 微阴影），
-   选中时不会改变列表起始位置，避免列表上下跳动 */
-.sel-slot {
-  display: none;
-  margin-bottom: 10px;
-  height: 40px;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 10px;
-  padding: 0 12px;
-  border-radius: 10px;
-  border: 1px solid transparent;
-  font-size: 12px;
-  color: var(--ink-3);
-}
-@media (min-width: 769px) {
-  .sel-slot { display: flex; }
-}
-.sel-slot.active {
-  padding: 4px 8px 4px 12px;
-  background: #fff;
-  border-color: var(--line);
-  box-shadow: 0 2px 8px rgba(14, 31, 56, 0.05);
-}
-.sel-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sel-name {
-  flex: 0 1 auto;
-  min-width: 0;
-  font-size: 13px;
-  font-weight: 550;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.sel-size {
-  flex-shrink: 0;
-  font-size: 12px;
-  color: var(--ink-3);
-  font-variant-numeric: tabular-nums;
-  margin-right: auto;
-}
-.sel-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
-.sel-actions .primary,
-.sel-actions .ghost {
-  height: 32px;
-  padding: 0 12px;
-  border-radius: 9px;
-  font-size: 12.5px;
-}
-
-/* ≤768 浮动选中条 */
+/* ≤768 浮动选中条（桌面端操作统一收进右键菜单，不占列表空间） */
 .sel-float {
   display: none;
 }
