@@ -1,29 +1,27 @@
-use super::{CapacityInfo, CapacityScope, DriverResult, FileDriver, FileEntry, FileScope};
+use super::{
+    CapacityInfo, CapacityScope, DriverError, DriverResult, FileDriver, FileEntry, FileOpItem,
+    FileScope, TransferAction,
+};
 use async_trait::async_trait;
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::Mutex;
 
 /// Mock 总容量：2 TiB（仅示例，用于界面预览）
 const MOCK_TOTAL: i64 = 2 * 1024 * 1024 * 1024 * 1024;
 
-/// 递归汇总示例树中所有文件的体积
-fn used_bytes(parent: &str, seen: &mut HashSet<String>) -> i64 {
-    if !seen.insert(parent.to_string()) {
-        return 0;
-    }
-    tree(parent)
-        .iter()
-        .map(|e| {
-            if e.is_dir {
-                used_bytes(&e.id, seen)
-            } else {
-                e.size
-            }
-        })
-        .sum()
+/// Mock 驱动：内置示例文件树，可增删改移，供 UI 开发与测试；仅显式配置 driver=mock 时使用。
+pub struct MockDriver {
+    personal: Mutex<Vec<FileEntry>>,
+    family: Mutex<Vec<FileEntry>>,
+    next_id: AtomicI64,
 }
 
-/// Mock 驱动：内置示例文件树，供 UI 开发与预览；未登录时默认使用。
-pub struct MockDriver;
+impl Default for MockDriver {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 fn dir(id: &str, parent: &str, name: &str, modified: &str) -> FileEntry {
     FileEntry {
@@ -207,13 +205,140 @@ fn family_tree(parent: &str) -> Vec<FileEntry> {
     }
 }
 
+fn collect_tree(tree_fn: fn(&str) -> Vec<FileEntry>, parent: &str, out: &mut Vec<FileEntry>) {
+    for e in tree_fn(parent) {
+        if e.is_dir {
+            collect_tree(tree_fn, &e.id, out);
+        }
+        out.push(e);
+    }
+}
+
+fn root_of(scope: FileScope) -> &'static str {
+    match scope {
+        FileScope::Personal => "-11",
+        FileScope::Family => "",
+    }
+}
+
+impl MockDriver {
+    pub fn new() -> Self {
+        let mut personal = Vec::new();
+        collect_tree(tree, "-11", &mut personal);
+        let mut family = Vec::new();
+        collect_tree(family_tree, "", &mut family);
+        Self {
+            personal: Mutex::new(personal),
+            family: Mutex::new(family),
+            next_id: AtomicI64::new(900_000),
+        }
+    }
+
+    fn space(&self, scope: FileScope) -> &Mutex<Vec<FileEntry>> {
+        match scope {
+            FileScope::Personal => &self.personal,
+            FileScope::Family => &self.family,
+        }
+    }
+
+    fn new_id(&self) -> String {
+        // 与真实上游一致：ID 为数字字符串（个人云接口校验 ID 为整数）
+        self.next_id.fetch_add(1, Ordering::SeqCst).to_string()
+    }
+
+    fn now() -> String {
+        chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string()
+    }
+
+    fn validate_name(name: &str) -> DriverResult<String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(DriverError::InvalidInput("名称不能为空".into()));
+        }
+        if name == "." || name == ".." || name.contains(['/', '\\']) {
+            return Err(DriverError::InvalidInput(
+                "名称不能包含 / 或 \\，也不能是 . 或 ..".into(),
+            ));
+        }
+        Ok(name.to_string())
+    }
+
+    fn sibling_exists(list: &[FileEntry], parent: &str, name: &str, skip_id: Option<&str>) -> bool {
+        list.iter()
+            .any(|e| e.parent_id == parent && e.name == name && Some(e.id.as_str()) != skip_id)
+    }
+
+    /// 汇总某批条目及其所有后代 ID
+    fn collect_ids(list: &[FileEntry], seeds: &[String]) -> HashSet<String> {
+        let mut ids: HashSet<String> = seeds.iter().cloned().collect();
+        loop {
+            let before = ids.len();
+            for e in list {
+                if ids.contains(&e.parent_id) {
+                    ids.insert(e.id.clone());
+                }
+            }
+            if ids.len() == before {
+                break;
+            }
+        }
+        ids
+    }
+
+    /// 复制子树（新 ID 挂到 parent_id 下）
+    fn clone_subtree(&self, list: &mut Vec<FileEntry>, src_id: &str, parent_id: &str) {
+        let Some(src) = list.iter().find(|e| e.id == src_id).cloned() else {
+            return;
+        };
+        let children: Vec<String> = if src.is_dir {
+            list.iter()
+                .filter(|e| e.parent_id == src_id)
+                .map(|e| e.id.clone())
+                .collect()
+        } else {
+            vec![]
+        };
+        let new_id = self.new_id();
+        let mut copy = src;
+        copy.id = new_id.clone();
+        copy.parent_id = parent_id.to_string();
+        list.push(copy);
+        for child in children {
+            self.clone_subtree(list, &child, &new_id);
+        }
+    }
+
+    /// 目标目录是否是 source_id 自身或其子孙（防止把目录移动到自身内部）
+    fn is_inside(list: &[FileEntry], source_id: &str, target_id: &str) -> bool {
+        let mut cur = target_id.to_string();
+        for _ in 0..512 {
+            if cur == source_id {
+                return true;
+            }
+            match list.iter().find(|e| e.id == cur) {
+                Some(e) => cur = e.parent_id.clone(),
+                None => return false,
+            }
+        }
+        true
+    }
+}
+
 #[async_trait]
 impl FileDriver for MockDriver {
     async fn list(&self, scope: FileScope, parent_id: &str) -> DriverResult<Vec<FileEntry>> {
-        Ok(match scope {
-            FileScope::Personal => tree(parent_id),
-            FileScope::Family => family_tree(parent_id),
-        })
+        let list = self.space(scope).lock().unwrap();
+        let mut out: Vec<FileEntry> = list
+            .iter()
+            .filter(|e| e.parent_id == parent_id)
+            .cloned()
+            .collect();
+        out.sort_by(|a, b| {
+            b.is_dir
+                .cmp(&a.is_dir)
+                .then_with(|| b.modified.cmp(&a.modified))
+        });
+        Ok(out)
     }
 
     async fn download_url(&self, scope: FileScope, file_id: &str) -> DriverResult<String> {
@@ -226,8 +351,140 @@ impl FileDriver for MockDriver {
         ))
     }
 
+    async fn mkdir(
+        &self,
+        scope: FileScope,
+        parent_id: &str,
+        name: &str,
+    ) -> DriverResult<FileEntry> {
+        let name = Self::validate_name(name)?;
+        let mut list = self.space(scope).lock().unwrap();
+        if parent_id != root_of(scope) && !list.iter().any(|e| e.id == parent_id && e.is_dir) {
+            return Err(DriverError::InvalidInput("目标目录不存在".into()));
+        }
+        if Self::sibling_exists(&list, parent_id, &name, None) {
+            return Err(DriverError::InvalidInput(
+                "同名文件已存在，请更换名称".into(),
+            ));
+        }
+        let entry = FileEntry {
+            id: self.new_id(),
+            parent_id: parent_id.to_string(),
+            name,
+            is_dir: true,
+            size: 0,
+            modified: Self::now(),
+            ext: String::new(),
+        };
+        list.push(entry.clone());
+        Ok(entry)
+    }
+
+    async fn rename(
+        &self,
+        scope: FileScope,
+        id: &str,
+        is_dir: bool,
+        new_name: &str,
+    ) -> DriverResult<FileEntry> {
+        let new_name = Self::validate_name(new_name)?;
+        let mut list = self.space(scope).lock().unwrap();
+        let Some(idx) = list.iter().position(|e| e.id == id && e.is_dir == is_dir) else {
+            return Err(DriverError::InvalidInput("文件或文件夹不存在".into()));
+        };
+        let parent_id = list[idx].parent_id.clone();
+        if Self::sibling_exists(&list, &parent_id, &new_name, Some(id)) {
+            return Err(DriverError::InvalidInput(
+                "同名文件已存在，请更换名称".into(),
+            ));
+        }
+        let entry = &mut list[idx];
+        entry.name = new_name.clone();
+        entry.modified = Self::now();
+        if !entry.is_dir {
+            entry.ext = new_name
+                .rsplit_once('.')
+                .map(|(_, ext)| ext.to_lowercase())
+                .unwrap_or_default();
+        }
+        Ok(entry.clone())
+    }
+
+    async fn delete(&self, scope: FileScope, items: &[FileOpItem]) -> DriverResult<()> {
+        if items.is_empty() {
+            return Ok(());
+        }
+        let seeds: Vec<String> = items.iter().map(|i| i.id.clone()).collect();
+        let mut list = self.space(scope).lock().unwrap();
+        let ids = Self::collect_ids(&list, &seeds);
+        list.retain(|e| !ids.contains(&e.id));
+        Ok(())
+    }
+
+    async fn transfer(
+        &self,
+        scope: FileScope,
+        action: TransferAction,
+        items: &[FileOpItem],
+        target_id: &str,
+        _target_name: &str,
+    ) -> DriverResult<()> {
+        if items.is_empty() {
+            return Ok(());
+        }
+        let root = root_of(scope);
+        let mut list = self.space(scope).lock().unwrap();
+        if target_id != root && !list.iter().any(|e| e.id == target_id && e.is_dir) {
+            return Err(DriverError::InvalidInput("目标目录不存在".into()));
+        }
+        for item in items {
+            if !list.iter().any(|e| e.id == item.id) {
+                return Err(DriverError::InvalidInput(format!(
+                    "条目不存在：{}",
+                    item.name
+                )));
+            }
+            if action == TransferAction::Move
+                && item.is_dir
+                && Self::is_inside(&list, &item.id, target_id)
+            {
+                return Err(DriverError::InvalidInput(
+                    "不能将文件夹移动到自身或其子目录中".into(),
+                ));
+            }
+            if Self::sibling_exists(&list, target_id, &item.name, None) {
+                return Err(DriverError::InvalidInput(
+                    "目标位置存在同名文件，请先重命名或删除".into(),
+                ));
+            }
+        }
+        match action {
+            TransferAction::Move => {
+                for item in items {
+                    if let Some(e) = list.iter_mut().find(|e| e.id == item.id) {
+                        e.parent_id = target_id.to_string();
+                        e.modified = Self::now();
+                    }
+                }
+            }
+            TransferAction::Copy => {
+                for item in items {
+                    let src_id = item.id.clone();
+                    self.clone_subtree(&mut list, &src_id, target_id);
+                }
+            }
+        }
+        Ok(())
+    }
+
     async fn capacity(&self) -> DriverResult<CapacityInfo> {
-        let used = used_bytes("-11", &mut HashSet::new());
+        let list = self.personal.lock().unwrap();
+        let reachable = Self::collect_ids(&list, &["-11".to_string()]);
+        let used: i64 = list
+            .iter()
+            .filter(|e| !e.is_dir && reachable.contains(&e.id))
+            .map(|e| e.size)
+            .sum();
         let scope = CapacityScope {
             total: MOCK_TOTAL,
             used,
@@ -238,7 +495,7 @@ impl FileDriver for MockDriver {
             used: scope.used,
             free: scope.free,
             merged: true,
-            updated_at: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+            updated_at: Self::now(),
             personal: Some(scope),
             family: None,
         })

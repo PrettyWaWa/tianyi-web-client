@@ -1,5 +1,5 @@
 //! 驱动层单元测试：纯函数、强类型响应解析、分页累积器、登录状态机前置校验（不触网）
-use super::api::{combine_capacity, pick_family_id, ListAccumulator};
+use super::api::{check_op_resp, combine_capacity, pick_family_id, ListAccumulator};
 use super::types::*;
 use super::util::*;
 use super::Cloud189Driver;
@@ -516,4 +516,64 @@ async fn captcha_and_sms_validate_empty_inputs() {
         d.sms_submit("id", "").await.unwrap_err(),
         DriverError::InvalidInput(_)
     ));
+}
+
+// ---------- 文件操作响应 ----------
+
+#[test]
+fn sign_post_uses_post_operate_and_differs_from_get() {
+    let url = "https://api.cloud.189.cn/renameFile.action";
+    let date = "Mon, 21 Dec 2026 12:00:00 GMT";
+    assert_eq!(
+        sign_post("key", "secret", url, date),
+        sign_request("key", "secret", "POST", url, date)
+    );
+    assert_ne!(
+        sign_post("key", "secret", url, date),
+        sign_get("key", "secret", url, date)
+    );
+}
+
+#[test]
+fn check_op_resp_treats_empty_and_zero_as_success() {
+    assert!(check_op_resp("", "", "新建").is_ok());
+    assert!(check_op_resp("0", "成功", "新建").is_ok());
+    let e = check_op_resp("FileAlreadyExists", "", "重命名").unwrap_err();
+    assert!(matches!(e, DriverError::InvalidInput(m) if m.contains("同名")));
+    let e = check_op_resp("InvalidName", "名称非法", "重命名").unwrap_err();
+    assert!(matches!(e, DriverError::Upstream(m) if m.contains("名称非法")));
+}
+
+#[test]
+fn folder_op_resp_parses_personal_and_family_shapes() {
+    // 个人云带 res_code=0 与数字 ID / 负 parentId
+    let p: FolderOpResp = serde_json::from_value(json!({
+        "res_code": 0, "res_message": "成功", "id": 324911292412680476u64,
+        "name": "新建文件夹", "parentId": -11, "lastOpTime": "2026-12-21 20:31:42"
+    }))
+    .unwrap();
+    assert_eq!(p.res_code, "0");
+    assert_eq!(p.id, "324911292412680476");
+    assert_eq!(p.parent_id, "-11");
+    assert_eq!(p.name, "新建文件夹");
+    // 家庭云不带 res_code，parentId 为 18 位数字
+    let f: FolderOpResp = serde_json::from_value(json!({
+        "id": 623501292353398931u64, "name": "家庭测试",
+        "parentId": 41541113791745536u64, "lastOpTime": "2026-12-21 20:31:50"
+    }))
+    .unwrap();
+    assert_eq!(f.res_code, "");
+    assert_eq!(f.id, "623501292353398931");
+    assert_eq!(f.parent_id, "41541113791745536");
+    // 批量任务响应：res_code 可能是字符串错误码
+    let b: BatchTaskResp = serde_json::from_value(json!({
+        "res_code": "FileAlreadyExists", "res_message": "存在同名文件", "taskId": "20261221203143142"
+    }))
+    .unwrap();
+    assert_eq!(b.res_code, "FileAlreadyExists");
+    assert_eq!(b.task_id, "20261221203143142");
+    let st: BatchTaskStateResp =
+        serde_json::from_value(json!({"failedCount": 0, "taskStatus": 4})).unwrap();
+    assert_eq!(st.task_status, 4);
+    assert_eq!(st.failed_count, 0);
 }

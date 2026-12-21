@@ -290,6 +290,47 @@ pub(super) struct CloudCapacityInfo {
     pub free_size: i64,
 }
 
+/// 新建目录 / 重命名响应（个人云与家庭云返回字段基本一致；
+/// 个人云带 res_code，家庭云不带；res_code 可能是数字 0 或字符串如 "FileAlreadyExists"）
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct FolderOpResp {
+    #[serde(default, deserialize_with = "de_string")]
+    pub res_code: String,
+    #[serde(default, rename = "res_message", deserialize_with = "de_string")]
+    pub res_message: String,
+    #[serde(default, deserialize_with = "de_string")]
+    pub id: String,
+    #[serde(default, deserialize_with = "de_string")]
+    pub name: String,
+    #[serde(default, rename = "parentId", deserialize_with = "de_string")]
+    pub parent_id: String,
+    #[serde(default, rename = "lastOpTime", deserialize_with = "de_string")]
+    pub last_op_time: String,
+    #[serde(default, deserialize_with = "de_i64")]
+    pub size: i64,
+}
+
+/// 批量任务创建：POST /batch/createBatchTask.action
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct BatchTaskResp {
+    #[serde(default, deserialize_with = "de_string")]
+    pub res_code: String,
+    #[serde(default, rename = "res_message", deserialize_with = "de_string")]
+    pub res_message: String,
+    #[serde(default, rename = "taskId", deserialize_with = "de_string")]
+    pub task_id: String,
+}
+
+/// 批量任务状态：POST /batch/checkBatchTask.action
+/// taskStatus：1 初始化 / 2 存在冲突 / 3 执行中 / 4 完成
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct BatchTaskStateResp {
+    #[serde(default, rename = "failedCount", deserialize_with = "de_i64")]
+    pub failed_count: i64,
+    #[serde(default, rename = "taskStatus", deserialize_with = "de_i64")]
+    pub task_status: i64,
+}
+
 #[derive(Debug, Default, Deserialize)]
 pub(super) struct DownloadUrlResp {
     #[serde(default, rename = "fileDownloadUrl", deserialize_with = "de_string")]

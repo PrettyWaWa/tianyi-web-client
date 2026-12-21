@@ -9,17 +9,21 @@
 //!
 //! 存储融合只合并容量统计，不合并文件目录，因此两者始终分别访问。
 use super::super::{
-    CapacityInfo, CapacityScope, DriverError, DriverResult, FileDriver, FileEntry, FileScope,
+    CapacityInfo, CapacityScope, DriverError, DriverResult, FileDriver, FileEntry, FileOpItem,
+    FileScope, TransferAction,
 };
 use super::types::{
-    CapacityInfoResp, CloudCapacityInfo, DownloadUrlResp, FamilyFileListAo, FamilyInfoItem,
-    FamilyListFilesResp, FamilyListResp, FileListAo, ListFilesResp, SessionResp,
+    BatchTaskResp, BatchTaskStateResp, CapacityInfoResp, CloudCapacityInfo, DownloadUrlResp,
+    FamilyFileListAo, FamilyInfoItem, FamilyListFilesResp, FamilyListResp, FileListAo,
+    FolderOpResp, ListFilesResp, SessionResp,
 };
-use super::util::{self, client_suffix, http_date, sign_get};
+use super::util::{self, client_suffix, http_date, sign_get, sign_post};
 use super::{parse_json, Cloud189Driver, API_URL, APP_ID, WEB_URL};
+use crate::session::CloudSession;
 use async_trait::async_trait;
 use serde::de::DeserializeOwned;
 use std::collections::HashMap;
+use std::time::Duration;
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
@@ -152,6 +156,49 @@ pub(super) fn pick_family_id(infos: &[FamilyInfoItem], login_name: &str) -> Opti
         .map(|i| i.family_id.clone())
 }
 
+/// 上游以 HTTP 200 返回的会话失效提示
+fn is_session_invalid(text: &str) -> bool {
+    text.contains("userSessionBO is null") || text.contains("InvalidSessionKey")
+}
+
+/// 校验状态码并反序列化签名接口响应
+fn parse_signed_response<T: DeserializeOwned>(
+    path: &str,
+    scope: FileScope,
+    status: reqwest::StatusCode,
+    text: &str,
+) -> DriverResult<T> {
+    if !status.is_success() {
+        warn!(path, %scope, status = status.as_u16(), "上游接口返回非成功状态");
+        return Err(DriverError::Upstream(format!(
+            "上游接口 {path} 返回 HTTP {}",
+            status.as_u16()
+        )));
+    }
+    serde_json::from_str(text).map_err(|e| {
+        warn!(path, %scope, error = %e, "上游接口响应解析失败");
+        DriverError::Upstream(format!("上游接口 {path} 响应解析失败: {e}"))
+    })
+}
+
+/// 校验上游操作响应的 res_code（空串或 "0" 为成功）
+pub(super) fn check_op_resp(res_code: &str, res_message: &str, what: &str) -> DriverResult<()> {
+    if res_code.is_empty() || res_code == "0" {
+        return Ok(());
+    }
+    if res_code == "FileAlreadyExists" {
+        return Err(DriverError::InvalidInput(
+            "同名文件已存在，请更换名称".into(),
+        ));
+    }
+    let msg = if res_message.is_empty() {
+        res_code
+    } else {
+        res_message
+    };
+    Err(DriverError::Upstream(format!("{what}失败：{msg}")))
+}
+
 impl Cloud189Driver {
     /// 会话过期时用 accessToken 刷新 sessionKey / sessionSecret
     async fn refresh_session(&self) -> DriverResult<()> {
@@ -200,6 +247,27 @@ impl Cloud189Driver {
         Ok(())
     }
 
+    /// 按文件域取会话凭证：家庭云必须使用家庭云会话，凭证缺失时提示重新登录
+    fn scope_credentials(&self, scope: FileScope) -> DriverResult<(CloudSession, String, String)> {
+        let sess = self.current().ok_or(DriverError::AuthRequired)?;
+        let (key, secret) = match scope {
+            FileScope::Personal => (sess.session_key.clone(), sess.session_secret.clone()),
+            FileScope::Family => {
+                if sess.family_session_key.is_empty() || sess.family_session_secret.is_empty() {
+                    warn!("当前会话缺少家庭云凭证");
+                    return Err(DriverError::SessionExpired(
+                        "当前登录会话缺少家庭云凭证，请重新登录".into(),
+                    ));
+                }
+                (
+                    sess.family_session_key.clone(),
+                    sess.family_session_secret.clone(),
+                )
+            }
+        };
+        Ok((sess, key, secret))
+    }
+
     /// 带 HMAC-SHA1 签名的 GET 请求（校准自 OpenList request()）
     ///
     /// 家庭云接口必须使用家庭云会话凭证签名；凭证缺失时提示重新登录。
@@ -211,22 +279,7 @@ impl Cloud189Driver {
     ) -> DriverResult<T> {
         let url = format!("{API_URL}{path}");
         for _ in 0..2 {
-            let sess = self.current().ok_or(DriverError::AuthRequired)?;
-            let (key, secret) = match scope {
-                FileScope::Personal => (sess.session_key.clone(), sess.session_secret.clone()),
-                FileScope::Family => {
-                    if sess.family_session_key.is_empty() || sess.family_session_secret.is_empty() {
-                        warn!(path, "当前会话缺少家庭云凭证");
-                        return Err(DriverError::SessionExpired(
-                            "当前登录会话缺少家庭云凭证，请重新登录".into(),
-                        ));
-                    }
-                    (
-                        sess.family_session_key.clone(),
-                        sess.family_session_secret.clone(),
-                    )
-                }
-            };
+            let (_sess, key, secret) = self.scope_credentials(scope)?;
             let date = http_date();
             let mut q = client_suffix();
             q.extend(query.clone());
@@ -244,23 +297,54 @@ impl Cloud189Driver {
                 .await?;
             let status = res.status();
             let text = res.text().await?;
-            // 会话失效自动刷新后重试一次（校准自 OpenList）
-            if text.contains("userSessionBO is null") || text.contains("InvalidSessionKey") {
+            if is_session_invalid(&text) {
                 info!(path, %scope, "上游提示会话失效，刷新后重试一次");
                 self.refresh_session().await?;
                 continue;
             }
-            if !status.is_success() {
-                warn!(path, %scope, status = status.as_u16(), "上游接口返回非成功状态");
-                return Err(DriverError::Upstream(format!(
-                    "上游接口 {path} 返回 HTTP {}",
-                    status.as_u16()
-                )));
+            return parse_signed_response(path, scope, status, &text);
+        }
+        Err(DriverError::SessionExpired(
+            "会话刷新后仍无效，请重新登录".into(),
+        ))
+    }
+
+    /// 带 HMAC-SHA1 签名的 POST 请求：查询参数 + 可选表单体（批量任务用表单）
+    async fn signed_post<T: DeserializeOwned>(
+        &self,
+        scope: FileScope,
+        path: &str,
+        query: Vec<(String, String)>,
+        form: Vec<(String, String)>,
+    ) -> DriverResult<T> {
+        let url = format!("{API_URL}{path}");
+        for _ in 0..2 {
+            let (_sess, key, secret) = self.scope_credentials(scope)?;
+            let date = http_date();
+            let mut q = client_suffix();
+            q.extend(query.clone());
+            let mut req = self
+                .client
+                .post(&url)
+                .query(&q)
+                .header("Accept", "application/json;charset=UTF-8")
+                .header("Referer", WEB_URL)
+                .header("Date", &date)
+                .header("SessionKey", &key)
+                .header("X-Request-ID", Uuid::new_v4().to_string())
+                .header("Signature", sign_post(&key, &secret, &url, &date));
+            if !form.is_empty() {
+                req = req.form(&form);
             }
-            return serde_json::from_str(&text).map_err(|e| {
-                warn!(path, %scope, error = %e, "上游接口响应解析失败");
-                DriverError::Upstream(format!("上游接口 {path} 响应解析失败: {e}"))
-            });
+            let res = req.send().await?;
+            let status = res.status();
+            let text = res.text().await?;
+            if is_session_invalid(&text) {
+                info!(path, %scope, "上游提示会话失效，刷新后重试一次");
+                self.refresh_session().await?;
+                continue;
+            }
+            return parse_signed_response(path, scope, status, &text);
         }
         Err(DriverError::SessionExpired(
             "会话刷新后仍无效，请重新登录".into(),
@@ -332,6 +416,212 @@ impl Cloud189Driver {
         }
         debug!(file_id, "上游下载直链解析完成");
         Ok(url)
+    }
+
+    /// 新建文件夹：个人云 POST /createFolder.action；家庭云 POST /family/file/createFolder.action
+    async fn create_folder(
+        &self,
+        scope: FileScope,
+        parent_id: &str,
+        name: &str,
+    ) -> DriverResult<FileEntry> {
+        let name = name.trim();
+        let mut q = vec![
+            ("folderName".to_string(), name.to_string()),
+            ("relativePath".to_string(), String::new()),
+        ];
+        let path = match scope {
+            FileScope::Personal => {
+                q.push(("parentFolderId".into(), parent_id.to_string()));
+                "/createFolder.action"
+            }
+            FileScope::Family => {
+                q.push(("familyId".into(), self.family_id().await?));
+                q.push(("parentId".into(), parent_id.to_string()));
+                "/family/file/createFolder.action"
+            }
+        };
+        let resp: FolderOpResp = self.signed_post(scope, path, q, vec![]).await?;
+        check_op_resp(&resp.res_code, &resp.res_message, "新建文件夹")?;
+        if resp.id.is_empty() {
+            warn!(%scope, parent_id, "上游新建文件夹未返回目录 ID");
+            return Err(DriverError::Upstream(
+                "新建文件夹失败：未返回目录 ID".into(),
+            ));
+        }
+        info!(%scope, parent_id, folder_id = %resp.id, "新建文件夹成功");
+        Ok(FileEntry {
+            id: resp.id,
+            parent_id: parent_id.to_string(),
+            name: if resp.name.is_empty() {
+                name.to_string()
+            } else {
+                resp.name
+            },
+            is_dir: true,
+            size: 0,
+            modified: resp.last_op_time,
+            ext: String::new(),
+        })
+    }
+
+    /// 重命名：个人云用 POST，家庭云用 GET（校准自 OpenList Rename）
+    async fn rename_entry(
+        &self,
+        scope: FileScope,
+        id: &str,
+        is_dir: bool,
+        new_name: &str,
+    ) -> DriverResult<FileEntry> {
+        let new_name = new_name.trim();
+        let mut q: Vec<(String, String)> = Vec::new();
+        let path = match (scope, is_dir) {
+            (FileScope::Personal, true) => {
+                q.push(("folderId".into(), id.to_string()));
+                q.push(("destFolderName".into(), new_name.to_string()));
+                "/renameFolder.action"
+            }
+            (FileScope::Personal, false) => {
+                q.push(("fileId".into(), id.to_string()));
+                q.push(("destFileName".into(), new_name.to_string()));
+                "/renameFile.action"
+            }
+            (FileScope::Family, true) => {
+                q.push(("familyId".into(), self.family_id().await?));
+                q.push(("folderId".into(), id.to_string()));
+                q.push(("destFolderName".into(), new_name.to_string()));
+                "/family/file/renameFolder.action"
+            }
+            (FileScope::Family, false) => {
+                q.push(("familyId".into(), self.family_id().await?));
+                q.push(("fileId".into(), id.to_string()));
+                q.push(("destFileName".into(), new_name.to_string()));
+                "/family/file/renameFile.action"
+            }
+        };
+        let resp: FolderOpResp = match scope {
+            FileScope::Personal => self.signed_post(scope, path, q, vec![]).await?,
+            FileScope::Family => self.signed_get(scope, path, q).await?,
+        };
+        check_op_resp(&resp.res_code, &resp.res_message, "重命名")?;
+        info!(%scope, id, new_name, "重命名成功");
+        Ok(FileEntry {
+            id: if resp.id.is_empty() {
+                id.to_string()
+            } else {
+                resp.id
+            },
+            parent_id: resp.parent_id,
+            name: if resp.name.is_empty() {
+                new_name.to_string()
+            } else {
+                resp.name
+            },
+            is_dir,
+            size: resp.size,
+            modified: resp.last_op_time,
+            ext: if is_dir {
+                String::new()
+            } else {
+                util::extension_of(new_name)
+            },
+        })
+    }
+
+    /// 创建并等待批量任务（删除 / 移动 / 复制）
+    async fn run_batch_task(
+        &self,
+        scope: FileScope,
+        task_type: &str,
+        items: &[FileOpItem],
+        target_folder: Option<&str>,
+        target_name: Option<&str>,
+    ) -> DriverResult<()> {
+        let infos: Vec<serde_json::Value> = items
+            .iter()
+            .map(|i| {
+                serde_json::json!({
+                    "fileId": i.id,
+                    "fileName": i.name,
+                    "isFolder": if i.is_dir { 1 } else { 0 },
+                })
+            })
+            .collect();
+        let task_infos = serde_json::to_string(&infos)
+            .map_err(|e| DriverError::Internal(format!("序列化任务失败：{e}")))?;
+        let mut form = vec![
+            ("type".to_string(), task_type.to_string()),
+            ("taskInfos".to_string(), task_infos),
+        ];
+        if let Some(t) = target_folder {
+            form.push(("targetFolderId".into(), t.to_string()));
+        }
+        if let Some(n) = target_name {
+            form.push(("targetFileName".into(), n.to_string()));
+        }
+        if scope == FileScope::Family {
+            form.push(("familyId".into(), self.family_id().await?));
+        }
+        let resp: BatchTaskResp = self
+            .signed_post(scope, "/batch/createBatchTask.action", vec![], form)
+            .await?;
+        check_op_resp(&resp.res_code, &resp.res_message, "创建批量任务")?;
+        if resp.task_id.is_empty() {
+            warn!(%scope, task_type, "上游未返回批量任务 ID");
+            return Err(DriverError::Upstream("操作失败：上游未返回任务 ID".into()));
+        }
+        info!(
+            %scope,
+            task_type,
+            task_id = %resp.task_id,
+            count = items.len(),
+            "批量任务已创建"
+        );
+        self.wait_batch_task(task_type, &resp.task_id).await
+    }
+
+    /// 轮询批量任务直到完成（校准自 OpenList WaitBatchTask，状态检查用个人云会话签名）
+    async fn wait_batch_task(&self, task_type: &str, task_id: &str) -> DriverResult<()> {
+        for attempt in 0..50 {
+            let resp: BatchTaskStateResp = self
+                .signed_post(
+                    FileScope::Personal,
+                    "/batch/checkBatchTask.action",
+                    vec![],
+                    vec![
+                        ("type".into(), task_type.to_string()),
+                        ("taskId".into(), task_id.to_string()),
+                    ],
+                )
+                .await?;
+            match resp.task_status {
+                2 => {
+                    warn!(task_type, task_id, "批量任务存在同名冲突");
+                    return Err(DriverError::InvalidInput(
+                        "目标位置存在同名文件，请先重命名或删除".into(),
+                    ));
+                }
+                4 => {
+                    if resp.failed_count > 0 {
+                        warn!(
+                            task_type,
+                            task_id,
+                            failed = resp.failed_count,
+                            "批量任务未全部成功"
+                        );
+                        return Err(DriverError::Upstream(format!(
+                            "操作未全部完成：{} 项失败",
+                            resp.failed_count
+                        )));
+                    }
+                    info!(task_type, task_id, attempts = attempt + 1, "批量任务完成");
+                    return Ok(());
+                }
+                _ => tokio::time::sleep(Duration::from_millis(300)).await,
+            }
+        }
+        warn!(task_type, task_id, "批量任务等待超时，稍后刷新查看结果");
+        Ok(())
     }
 }
 
@@ -430,6 +720,56 @@ impl FileDriver for Cloud189Driver {
             }
             FileScope::Family => self.family_download_url(file_id).await,
         }
+    }
+
+    /// 新建文件夹
+    async fn mkdir(
+        &self,
+        scope: FileScope,
+        parent_id: &str,
+        name: &str,
+    ) -> DriverResult<FileEntry> {
+        self.create_folder(scope, parent_id, name).await
+    }
+
+    /// 重命名文件/文件夹
+    async fn rename(
+        &self,
+        scope: FileScope,
+        id: &str,
+        is_dir: bool,
+        new_name: &str,
+    ) -> DriverResult<FileEntry> {
+        self.rename_entry(scope, id, is_dir, new_name).await
+    }
+
+    /// 删除（移入回收站）：POST /batch/createBatchTask.action type=DELETE
+    async fn delete(&self, scope: FileScope, items: &[FileOpItem]) -> DriverResult<()> {
+        if items.is_empty() {
+            return Ok(());
+        }
+        self.run_batch_task(scope, "DELETE", items, None, None)
+            .await
+    }
+
+    /// 移动 / 复制：POST /batch/createBatchTask.action type=MOVE|COPY
+    async fn transfer(
+        &self,
+        scope: FileScope,
+        action: TransferAction,
+        items: &[FileOpItem],
+        target_id: &str,
+        target_name: &str,
+    ) -> DriverResult<()> {
+        if items.is_empty() {
+            return Ok(());
+        }
+        let task_type = match action {
+            TransferAction::Move => "MOVE",
+            TransferAction::Copy => "COPY",
+        };
+        self.run_batch_task(scope, task_type, items, Some(target_id), Some(target_name))
+            .await
     }
 
     /// 容量统计：GET /portal/getUserSizeInfo.action

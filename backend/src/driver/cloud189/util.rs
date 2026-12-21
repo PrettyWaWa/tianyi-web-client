@@ -74,13 +74,29 @@ pub(super) fn url_path_of(full_url: &str) -> String {
     format!("/{path}")
 }
 
-/// GET 请求签名：`SessionKey=..&Operate=GET&RequestURI=..&Date=..` 的 HMAC-SHA1
-pub(super) fn sign_get(session_key: &str, session_secret: &str, url: &str, date: &str) -> String {
+/// 请求签名：`SessionKey=..&Operate=GET|POST&RequestURI=..&Date=..` 的 HMAC-SHA1
+pub(super) fn sign_request(
+    session_key: &str,
+    session_secret: &str,
+    method: &str,
+    url: &str,
+    date: &str,
+) -> String {
     let sig_data = format!(
-        "SessionKey={session_key}&Operate=GET&RequestURI={}&Date={date}",
+        "SessionKey={session_key}&Operate={method}&RequestURI={}&Date={date}",
         url_path_of(url)
     );
     hmac_sha1_hex_upper(session_secret, &sig_data)
+}
+
+/// GET 请求签名
+pub(super) fn sign_get(session_key: &str, session_secret: &str, url: &str, date: &str) -> String {
+    sign_request(session_key, session_secret, "GET", url, date)
+}
+
+/// POST 请求签名
+pub(super) fn sign_post(session_key: &str, session_secret: &str, url: &str, date: &str) -> String {
+    sign_request(session_key, session_secret, "POST", url, date)
 }
 
 /// 从 HTML/文本中提取 `name = "value"` 形式的登录参数

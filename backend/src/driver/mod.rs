@@ -32,6 +32,22 @@ impl std::fmt::Display for FileScope {
     }
 }
 
+/// 文件操作目标（删除 / 移动 / 复制共用）：上游批量任务需要 id、名称与是否目录
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileOpItem {
+    pub id: String,
+    pub name: String,
+    pub is_dir: bool,
+}
+
+/// 移动到 / 复制到
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TransferAction {
+    Move,
+    Copy,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FileEntry {
     /// 文件/目录 ID：家庭云为字符串型 ID，个人云也统一序列化为字符串
@@ -168,6 +184,28 @@ pub type DriverResult<T> = Result<T, DriverError>;
 pub trait FileDriver: Send + Sync {
     async fn list(&self, scope: FileScope, parent_id: &str) -> DriverResult<Vec<FileEntry>>;
     async fn download_url(&self, scope: FileScope, file_id: &str) -> DriverResult<String>;
+    /// 新建文件夹
+    async fn mkdir(&self, scope: FileScope, parent_id: &str, name: &str)
+        -> DriverResult<FileEntry>;
+    /// 重命名文件/文件夹
+    async fn rename(
+        &self,
+        scope: FileScope,
+        id: &str,
+        is_dir: bool,
+        new_name: &str,
+    ) -> DriverResult<FileEntry>;
+    /// 删除（移入回收站）
+    async fn delete(&self, scope: FileScope, items: &[FileOpItem]) -> DriverResult<()>;
+    /// 移动 / 复制到目标目录
+    async fn transfer(
+        &self,
+        scope: FileScope,
+        action: TransferAction,
+        items: &[FileOpItem],
+        target_id: &str,
+        target_name: &str,
+    ) -> DriverResult<()>;
     /// 账号容量统计（总容量/已用/可用）
     async fn capacity(&self) -> DriverResult<CapacityInfo>;
 }

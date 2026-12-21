@@ -9,13 +9,14 @@
       @click.stop="toggle"
     >{{ label }}</button>
 
-    <div v-if="open" class="menu" role="menu" :aria-label="label">
+    <div v-if="open" ref="menuEl" class="menu" :class="{ down }" role="menu" :aria-label="label">
       <button
         v-for="a in actions"
-        :key="a.pluginId + ':' + a.id"
+        :key="a.key || (a.pluginId + ':' + a.id)"
         type="button"
         role="menuitem"
         class="menu-item"
+        :class="{ danger: a.danger }"
         @click="pick(a)"
       >{{ a.label }}</button>
     </div>
@@ -33,8 +34,18 @@ const props = defineProps({
 const emit = defineEmits(['run'])
 
 const open = ref(false)
+const down = ref(false)
 const rootEl = ref(null)
+const menuEl = ref(null)
 let offEsc = null
+
+// 预估菜单高度：用于判断向上弹出是否会被视口顶部裁掉
+function estimateHeight() {
+  const coarse = typeof window !== 'undefined' && window.matchMedia
+    && window.matchMedia('(pointer: coarse)').matches
+  const item = coarse ? 46 : 34
+  return props.actions.length * item + 14
+}
 
 function onDocDown(e) {
   if (!open.value) return
@@ -44,6 +55,14 @@ function onDocDown(e) {
 
 function openMenu() {
   if (open.value || !props.actions.length) return
+  // 默认向上弹出（适配底部浮动条）；上方空间不足时改为向下，避免被视口裁切
+  if (rootEl.value) {
+    const rect = rootEl.value.getBoundingClientRect()
+    const above = rect.top - 8
+    const below = window.innerHeight - rect.bottom - 8
+    const need = estimateHeight()
+    down.value = above < need && below > above
+  }
   open.value = true
   document.addEventListener('mousedown', onDocDown, true)
   offEsc = pushEsc(() => close())
@@ -92,6 +111,10 @@ onBeforeUnmount(() => {
   box-shadow: 0 10px 30px rgba(24, 44, 84, 0.16);
   animation: menu-in var(--dur-1, 150ms) cubic-bezier(0.4, 0, 0.2, 1);
 }
+.menu.down {
+  top: calc(100% + 6px);
+  bottom: auto;
+}
 .menu-item {
   justify-content: flex-start;
   width: 100%;
@@ -105,6 +128,8 @@ onBeforeUnmount(() => {
   color: var(--ink);
 }
 .menu-item:hover { background: var(--accent-soft); color: var(--accent-strong); border-color: transparent; }
+.menu-item.danger { color: var(--danger); }
+.menu-item.danger:hover { background: var(--danger-soft); color: var(--danger); }
 
 @keyframes menu-in {
   from { opacity: 0; transform: translateY(6px); }

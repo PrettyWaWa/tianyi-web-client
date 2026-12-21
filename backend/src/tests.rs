@@ -53,7 +53,7 @@ impl Fixture {
                 ..AppConfig::default()
             }),
             store,
-            mock: Arc::new(MockDriver),
+            mock: Arc::new(MockDriver::new()),
             c189: c189.clone(),
             auth: c189,
         };
@@ -438,4 +438,220 @@ async fn static_assets_and_spa_fallback() {
             assert_eq!(status, StatusCode::NOT_FOUND);
         }
     }
+}
+
+// ---------- 文件操作接口 ----------
+
+#[tokio::test]
+async fn file_operations_mkdir_rename_copy_move_delete() {
+    let f = Fixture::new("mock");
+
+    // 新建文件夹
+    let req = req_post_json(
+        "/api/files/mkdir",
+        &json!({"scope": "personal", "parent_id": "-11", "name": "新建文件夹"}).to_string(),
+    );
+    let (status, _, body) = send(&f.app, req).await;
+    assert_eq!(status, StatusCode::OK);
+    let folder = body_json(&body);
+    let id = folder["id"].as_str().unwrap().to_string();
+    assert_eq!(folder["name"], "新建文件夹");
+    assert_eq!(folder["is_dir"], true);
+    assert_eq!(folder["parent_id"], "-11");
+
+    // 重命名
+    let req = req_post_json(
+        "/api/files/rename",
+        &json!({"scope": "personal", "id": id, "is_dir": true, "name": "改名后"}).to_string(),
+    );
+    let (status, _, body) = send(&f.app, req).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body_json(&body)["name"], "改名后");
+
+    // 复制到「照片」（101）
+    let req = req_post_json(
+        "/api/files/transfer",
+        &json!({
+            "scope": "personal", "action": "copy",
+            "items": [{"id": id, "name": "改名后", "is_dir": true}],
+            "target_id": "101", "target_name": "照片"
+        })
+        .to_string(),
+    );
+    let (status, _, body) = send(&f.app, req).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body_json(&body)["ok"], true);
+    let (_, _, body) = send(&f.app, req_get("/api/files?parent_id=101")).await;
+    let children = body_json(&body);
+    assert_eq!(children.as_array().unwrap().len(), 4);
+    let copy_id = children
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["name"] == "改名后")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_ne!(copy_id, id, "复制应生成新 ID");
+
+    // 移动原文件夹到「视频」（102）
+    let req = req_post_json(
+        "/api/files/transfer",
+        &json!({
+            "scope": "personal", "action": "move",
+            "items": [{"id": id, "name": "改名后", "is_dir": true}],
+            "target_id": "102", "target_name": "视频"
+        })
+        .to_string(),
+    );
+    let (status, _, _) = send(&f.app, req).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, _, body) = send(&f.app, req_get("/api/files?parent_id=102")).await;
+    assert!(body_json(&body)
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["id"] == id));
+
+    // 删除原文件夹与副本
+    let req = req_post_json(
+        "/api/files/delete",
+        &json!({
+            "scope": "personal",
+            "items": [
+                {"id": id, "name": "改名后", "is_dir": true},
+                {"id": copy_id, "name": "改名后", "is_dir": true}
+            ]
+        })
+        .to_string(),
+    );
+    let (status, _, body) = send(&f.app, req).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body_json(&body)["ok"], true);
+    let (_, _, body) = send(&f.app, req_get("/api/files?parent_id=101")).await;
+    assert_eq!(body_json(&body).as_array().unwrap().len(), 3);
+    let (_, _, body) = send(&f.app, req_get("/api/files?parent_id=102")).await;
+    assert_eq!(body_json(&body).as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn delete_folder_removes_descendants_in_mock() {
+    let f = Fixture::new("mock");
+    let req = req_post_json(
+        "/api/files/delete",
+        &json!({
+            "scope": "personal",
+            "items": [{"id": "101", "name": "照片", "is_dir": true}]
+        })
+        .to_string(),
+    );
+    let (status, _, _) = send(&f.app, req).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, _, body) = send(&f.app, req_get("/api/files?parent_id=-11")).await;
+    let arr = body_json(&body);
+    assert_eq!(arr.as_array().unwrap().len(), 7, "照片目录应从根目录消失");
+    // 子项一并删除
+    let (_, _, body) = send(&f.app, req_get("/api/files?parent_id=101")).await;
+    assert_eq!(body_json(&body), json!([]));
+}
+
+#[tokio::test]
+async fn family_scope_file_operations() {
+    let f = Fixture::new("mock");
+    let req = req_post_json(
+        "/api/files/mkdir",
+        &json!({"scope": "family", "parent_id": "", "name": "家庭新目录"}).to_string(),
+    );
+    let (status, _, body) = send(&f.app, req).await;
+    assert_eq!(status, StatusCode::OK);
+    let folder = body_json(&body);
+    assert_eq!(folder["parent_id"], "");
+    let id = folder["id"].as_str().unwrap().to_string();
+
+    let req = req_post_json(
+        "/api/files/rename",
+        &json!({"scope": "family", "id": id, "is_dir": true, "name": "家庭目录改名"}).to_string(),
+    );
+    let (status, _, body) = send(&f.app, req).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body_json(&body)["name"], "家庭目录改名");
+
+    let req = req_post_json(
+        "/api/files/delete",
+        &json!({
+            "scope": "family",
+            "items": [{"id": id, "name": "家庭目录改名", "is_dir": true}]
+        })
+        .to_string(),
+    );
+    let (status, _, _) = send(&f.app, req).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, _, body) = send(&f.app, req_get("/api/files?scope=family")).await;
+    assert_eq!(body_json(&body).as_array().unwrap().len(), 4);
+}
+
+#[tokio::test]
+async fn file_operation_validation_errors() {
+    let f = Fixture::new("mock");
+
+    // 空名称
+    let req = req_post_json(
+        "/api/files/mkdir",
+        &json!({"scope": "personal", "parent_id": "-11", "name": "   "}).to_string(),
+    );
+    let (status, _, body) = send(&f.app, req).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(error_code(&body), "INVALID_INPUT");
+
+    // 名称含路径分隔符
+    let req = req_post_json(
+        "/api/files/mkdir",
+        &json!({"scope": "personal", "parent_id": "-11", "name": "a/b"}).to_string(),
+    );
+    let (status, _, _) = send(&f.app, req).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // 个人云目录 ID 非整数
+    let req = req_post_json(
+        "/api/files/mkdir",
+        &json!({"scope": "personal", "parent_id": "oops", "name": "x"}).to_string(),
+    );
+    let (status, _, _) = send(&f.app, req).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // 删除空列表
+    let req = req_post_json(
+        "/api/files/delete",
+        &json!({"scope": "personal", "items": []}).to_string(),
+    );
+    let (status, _, _) = send(&f.app, req).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // 移动到自身
+    let req = req_post_json(
+        "/api/files/transfer",
+        &json!({
+            "scope": "personal", "action": "move",
+            "items": [{"id": "101", "name": "照片", "is_dir": true}],
+            "target_id": "101", "target_name": "照片"
+        })
+        .to_string(),
+    );
+    let (status, _, body) = send(&f.app, req).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body_json(&body)["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("自身"));
+
+    // 未登录时操作接口同样 401
+    let f2 = Fixture::new("auto");
+    let req = req_post_json(
+        "/api/files/mkdir",
+        &json!({"scope": "personal", "parent_id": "-11", "name": "x"}).to_string(),
+    );
+    let (status, _, body) = send(&f2.app, req).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(error_code(&body), "AUTH_REQUIRED");
 }

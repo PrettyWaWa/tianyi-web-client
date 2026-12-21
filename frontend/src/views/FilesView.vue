@@ -39,6 +39,21 @@
 
         <button
           type="button"
+          class="crumb-action new-folder ghost"
+          :disabled="loading"
+          title="新建文件夹"
+          aria-label="新建文件夹"
+          @click="openMkdirDialog"
+        >
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3.5 7.5A2.5 2.5 0 0 1 6 5h3.2c.6 0 1.2.25 1.7.7l1.1 1.1c.2.2.5.3.8.3H18a2.5 2.5 0 0 1 2.5 2.5v6.9A2.5 2.5 0 0 1 18 19H6a2.5 2.5 0 0 1-2.5-2.5z" />
+            <path d="M12 11v4M10 13h4" />
+          </svg>
+          <span class="nf-text">新建文件夹</span>
+        </button>
+
+        <button
+          type="button"
           class="crumb-refresh ghost"
           :disabled="loading"
           title="刷新"
@@ -58,17 +73,10 @@
       <span class="sel-size">{{ selectedEntry.is_dir ? '文件夹' : formatBytes(selectedEntry.size) }}</span>
       <div class="sel-actions">
         <MoreMenu
-          v-if="visibleFileActions.length > 1"
-          :actions="visibleFileActions"
+          :actions="menuActions"
           label="更多"
-          @run="runFileAction"
+          @run="onMenuAction"
         />
-        <button
-          v-else-if="visibleFileActions.length === 1"
-          type="button"
-          class="ghost"
-          @click="runFileAction(visibleFileActions[0])"
-        >{{ visibleFileActions[0].label }}</button>
 
         <button
           type="button"
@@ -142,6 +150,7 @@
         <span class="link-label">下载直链</span>
         <a :href="directUrl" target="_blank" rel="noopener" :title="directUrl">{{ directUrl }}</a>
       </div>
+      <a class="link-dl" :href="directUrl" target="_blank" rel="noopener">下载</a>
       <button type="button" class="ghost" @click="copy">{{ copied ? '已复制' : '复制链接' }}</button>
     </div>
 
@@ -158,10 +167,9 @@
         <span class="sf-size">{{ selectedEntry.is_dir ? '文件夹' : formatBytes(selectedEntry.size) }}</span>
       </div>
       <MoreMenu
-        v-if="visibleFileActions.length"
-        :actions="visibleFileActions"
+        :actions="menuActions"
         label="更多"
-        @run="runFileAction"
+        @run="onMenuAction"
       />
       <button
         type="button"
@@ -171,6 +179,121 @@
         @click="downloadSelected"
       >{{ linkLoading ? '获取中…' : '获取直链' }}</button>
     </div>
+
+    <!-- 文件操作弹窗：新建 / 重命名 / 删除确认 / 移动·复制目录选择 -->
+    <Teleport to="body">
+      <div v-if="dialog" class="modal-backdrop" @mousedown.self="closeDialog">
+        <div
+          class="modal"
+          role="dialog"
+          aria-modal="true"
+          :aria-label="dialogTitle"
+          @keydown.tab="trapTab"
+        >
+          <header class="modal-head">
+            <h2 class="modal-title">{{ dialogTitle }}</h2>
+            <button type="button" class="modal-x ghost" aria-label="关闭" :disabled="dialogBusy" @click="closeDialog">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M6 6l12 12M18 6 6 18" />
+              </svg>
+            </button>
+          </header>
+
+          <!-- 新建文件夹 / 重命名 -->
+          <template v-if="dialog.type === 'mkdir' || dialog.type === 'rename'">
+            <div class="modal-body">
+              <label class="field-label" for="file-op-name">{{ dialog.type === 'mkdir' ? '文件夹名称' : '新名称' }}</label>
+              <input
+                id="file-op-name"
+                ref="nameInputEl"
+                v-model="nameInput"
+                class="field-input"
+                type="text"
+                maxlength="255"
+                autocomplete="off"
+                :placeholder="dialog.type === 'mkdir' ? '输入文件夹名称' : '输入新名称'"
+                :disabled="dialogBusy"
+                @keydown.enter.prevent="submitDialog"
+              />
+              <p v-if="dialogError" class="modal-error" role="alert">{{ dialogError }}</p>
+            </div>
+            <footer class="modal-foot">
+              <button type="button" class="ghost" :disabled="dialogBusy" @click="closeDialog">取消</button>
+              <button type="button" class="primary" :disabled="dialogBusy" @click="submitDialog">
+                {{ dialogBusy ? '处理中…' : (dialog.type === 'mkdir' ? '创建' : '保存') }}
+              </button>
+            </footer>
+          </template>
+
+          <!-- 删除确认 -->
+          <template v-else-if="dialog.type === 'delete'">
+            <div class="modal-body">
+              <p class="modal-text">
+                确定删除{{ dialog.target.is_dir ? '文件夹' : '文件' }}「<strong>{{ dialog.target.name }}</strong>」{{ dialog.target.is_dir ? '及其中的所有文件' : '' }}吗？
+              </p>
+              <p class="modal-sub">删除后将移入回收站，可稍后在云盘回收站中恢复。</p>
+              <p v-if="dialogError" class="modal-error" role="alert">{{ dialogError }}</p>
+            </div>
+            <footer class="modal-foot">
+              <button type="button" class="ghost" :disabled="dialogBusy" @click="closeDialog">取消</button>
+              <button type="button" class="danger-solid" :disabled="dialogBusy" @click="submitDialog">
+                {{ dialogBusy ? '删除中…' : '删除' }}
+              </button>
+            </footer>
+          </template>
+
+          <!-- 移动到 / 复制到：目录选择 -->
+          <template v-else-if="dialog.type === 'transfer'">
+            <div class="modal-body transfer-body">
+              <nav class="t-path" aria-label="目标目录路径">
+                <template v-for="(c, i) in browseCrumbs" :key="`b-${i}-${c.id}`">
+                  <svg v-if="i > 0" class="t-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+                  <button
+                    type="button"
+                    class="t-crumb"
+                    :class="{ current: i === browseCrumbs.length - 1 }"
+                    :disabled="dialogBusy || i === browseCrumbs.length - 1"
+                    @click="browseTo(i)"
+                  >{{ c.name }}</button>
+                </template>
+              </nav>
+              <div class="t-list" role="list">
+                <div v-if="browseLoading" class="t-empty">正在加载…</div>
+                <template v-else>
+                  <button
+                    v-for="d in browseDirs"
+                    :key="d.id"
+                    type="button"
+                    class="t-row"
+                    role="listitem"
+                    :disabled="dialogBusy"
+                    @click="browseEnter(d)"
+                  >
+                    <svg class="ficon dir" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M3.5 7.5A2.5 2.5 0 0 1 6 5h3.2c.6 0 1.2.25 1.7.7l1.1 1.1c.2.2.5.3.8.3H18a2.5 2.5 0 0 1 2.5 2.5v6.9A2.5 2.5 0 0 1 18 19H6a2.5 2.5 0 0 1-2.5-2.5z" />
+                    </svg>
+                    <span class="t-name" :title="d.name">{{ d.name }}</span>
+                    <svg class="t-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+                  </button>
+                  <div v-if="!browseDirs.length" class="t-empty">此目录下没有子文件夹</div>
+                </template>
+              </div>
+              <p class="modal-sub">
+                {{ dialog.mode === 'move' ? '移动到' : '复制到' }}：<strong>{{ browsePathLabel }}</strong>
+              </p>
+              <p v-if="transferHint" class="modal-hint">{{ transferHint }}</p>
+              <p v-if="dialogError" class="modal-error" role="alert">{{ dialogError }}</p>
+            </div>
+            <footer class="modal-foot">
+              <button type="button" class="ghost" :disabled="dialogBusy" @click="closeDialog">取消</button>
+              <button type="button" class="primary" :disabled="dialogBusy || !transferAllowed" @click="submitDialog">
+                {{ dialogBusy ? '处理中…' : (dialog.mode === 'move' ? '移动到这里' : '复制到这里') }}
+              </button>
+            </footer>
+          </template>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -180,7 +303,8 @@ import { api } from '../api'
 import { formatBytes } from '../utils/format'
 import { fileActions, openDrawer, closeDrawer } from '../plugins/registry'
 import { toast as pushToast } from '../store/toast'
-import { clearEscFallback, setHeaderSub, setEscFallback } from '../store/shell'
+import { refreshCapacity } from '../store/capacity'
+import { clearEscFallback, pushEsc, setHeaderSub, setEscFallback } from '../store/shell'
 import MoreMenu from '../components/MoreMenu.vue'
 
 defineProps({ auth: Object })
@@ -206,9 +330,54 @@ const linkLoading = ref(false)
 const copied = ref(false)
 const crumbs = ref([rootCrumb('personal')])
 
+// ---- 文件操作弹窗状态（新建 / 重命名 / 删除 / 移动·复制）----
+const dialog = ref(null)
+const dialogBusy = ref(false)
+const dialogError = ref('')
+const nameInput = ref('')
+const nameInputEl = ref(null)
+let offDialogEsc = null
+// 移动/复制：弹窗内独立浏览目标目录
+const browseCrumbs = ref([])
+const browseEntries = ref([])
+const browseLoading = ref(false)
+let browseSeq = 0
+
 const parentId = computed(() => crumbs.value[crumbs.value.length - 1].id)
 const selectedEntry = computed(() => entries.value.find(e => e.id === selected.value) || null)
 const canDownload = computed(() => !!selectedEntry.value && !selectedEntry.value.is_dir)
+
+const dialogTitle = computed(() => {
+  const d = dialog.value
+  if (!d) return ''
+  if (d.type === 'mkdir') return '新建文件夹'
+  if (d.type === 'rename') return '重命名'
+  if (d.type === 'delete') return '删除确认'
+  if (d.type === 'transfer') return d.mode === 'move' ? '移动到' : '复制到'
+  return ''
+})
+
+const browseDirs = computed(() => browseEntries.value.filter(e => e.is_dir))
+const browsePathLabel = computed(() => browseCrumbs.value.map(c => c.name).join(' / '))
+const transferTarget = computed(() => {
+  const list = browseCrumbs.value
+  return list.length ? list[list.length - 1] : null
+})
+const transferBlockedReason = computed(() => {
+  const d = dialog.value
+  const target = transferTarget.value
+  if (!d || d.type !== 'transfer' || !target) return ''
+  const entry = d.target
+  if (!entry) return ''
+  if (target.id === parentId.value) return '目标与当前所在目录相同，请选择其他目录'
+  if (entry.is_dir) {
+    if (target.id === entry.id) return '不能选择文件夹自身'
+    if (browseCrumbs.value.some(c => c.id === entry.id)) return '不能移动到文件夹的子目录中'
+  }
+  return ''
+})
+const transferAllowed = computed(() => !!dialog.value && dialog.value.type === 'transfer' && !transferBlockedReason.value)
+const transferHint = computed(() => transferBlockedReason.value)
 
 // 面包屑：>3 级折叠为「首 / … / 父 / 当前」
 const crumbItems = computed(() => {
@@ -243,6 +412,24 @@ const visibleFileActions = computed(() => {
       return false
     }
   })
+})
+
+// 「更多」菜单：内置常用操作 + 插件贡献操作（删除置底并标红）
+const menuActions = computed(() => {
+  const entry = selectedEntry.value
+  if (!entry) return []
+  const plugin = visibleFileActions.value.map(a => ({
+    ...a,
+    key: `${a.pluginId}:${a.id}`,
+    plugin: a
+  }))
+  return [
+    { key: 'builtin:rename', builtin: true, id: 'rename', label: '重命名', run: () => openRenameDialog(entry) },
+    { key: 'builtin:move', builtin: true, id: 'move', label: '移动到…', run: () => openTransferDialog('move', entry) },
+    { key: 'builtin:copy', builtin: true, id: 'copy', label: '复制到…', run: () => openTransferDialog('copy', entry) },
+    ...plugin,
+    { key: 'builtin:delete', builtin: true, id: 'delete', label: '删除', danger: true, run: () => openDeleteDialog(entry) }
+  ]
 })
 
 // 请求序号：只接受最新一次请求的响应，防止快速切换目录/选中文件时旧响应覆盖新状态
@@ -317,7 +504,9 @@ onMounted(reload)
 onBeforeUnmount(() => {
   listSeq++
   linkSeq++
+  browseSeq++
   if (copyTimer) clearTimeout(copyTimer)
+  if (offDialogEsc) { offDialogEsc(); offDialogEsc = null }
   setHeaderSub('')
   clearEscFallback(clearSelection)
 })
@@ -346,6 +535,7 @@ function select(f) {
 
 // 列表区域统一处理点击：行内点击=选中（快速两次=进入目录）；行外点击=沿用上一次点击行的双击意图
 function onPanelClick(e) {
+  if (dialog.value) return
   const t = e.target
   if (!t || !t.closest) return
   const rowEl = t.closest('.row')
@@ -390,6 +580,203 @@ async function downloadSelected() {
     error.value = e?.message || '获取直链失败'
   } finally {
     if (seq === linkSeq) linkLoading.value = false
+  }
+}
+
+function onMenuAction(action) {
+  if (!action) return
+  if (action.plugin) {
+    runFileAction(action.plugin)
+    return
+  }
+  try {
+    action.run?.()
+  } catch (e) {
+    pushToast(e?.message || '操作失败', 'danger')
+  }
+}
+
+// ---- 弹窗：打开 / 关闭 / 焦点管理 ----
+function openDialog(cfg) {
+  dialogError.value = ''
+  dialogBusy.value = false
+  dialog.value = cfg
+  if (offDialogEsc) offDialogEsc()
+  offDialogEsc = pushEsc(() => closeDialog())
+  nextTick(() => {
+    if (cfg.type === 'mkdir' || cfg.type === 'rename') {
+      nameInputEl.value?.focus?.()
+      if (cfg.type === 'rename') nameInputEl.value?.select?.()
+    } else {
+      document.querySelector('.modal .modal-x')?.focus?.()
+    }
+  })
+}
+
+function closeDialog() {
+  if (dialogBusy.value) return
+  dialog.value = null
+  dialogError.value = ''
+  if (offDialogEsc) { offDialogEsc(); offDialogEsc = null }
+  browseSeq++
+  browseCrumbs.value = []
+  browseEntries.value = []
+  browseLoading.value = false
+}
+
+function openMkdirDialog() {
+  if (loading.value) return
+  nameInput.value = ''
+  openDialog({ type: 'mkdir' })
+}
+
+function openRenameDialog(entry) {
+  if (!entry) return
+  nameInput.value = entry.name
+  openDialog({ type: 'rename', target: entry })
+}
+
+function openDeleteDialog(entry) {
+  if (!entry) return
+  openDialog({ type: 'delete', target: entry })
+}
+
+function openTransferDialog(mode, entry) {
+  if (!entry) return
+  browseCrumbs.value = crumbs.value.map(c => ({ id: c.id, name: c.name }))
+  browseEntries.value = []
+  openDialog({ type: 'transfer', mode, target: entry })
+  loadBrowse()
+}
+
+async function loadBrowse() {
+  if (!dialog.value || dialog.value.type !== 'transfer') return
+  const seq = ++browseSeq
+  const target = transferTarget.value
+  browseLoading.value = true
+  dialogError.value = ''
+  try {
+    const list = await api.listFiles(target ? target.id : parentId.value, scope.value)
+    if (seq !== browseSeq) return
+    browseEntries.value = Array.isArray(list) ? list : []
+  } catch (e) {
+    if (seq !== browseSeq) return
+    browseEntries.value = []
+    dialogError.value = e?.message || '加载目录失败'
+  } finally {
+    if (seq === browseSeq) browseLoading.value = false
+  }
+}
+
+function browseEnter(dir) {
+  if (dialogBusy.value || !dir?.is_dir) return
+  browseCrumbs.value.push({ id: dir.id, name: dir.name })
+  loadBrowse()
+}
+
+function browseTo(i) {
+  if (dialogBusy.value || i < 0 || i >= browseCrumbs.value.length) return
+  if (i === browseCrumbs.value.length - 1) return
+  browseCrumbs.value = browseCrumbs.value.slice(0, i + 1)
+  loadBrowse()
+}
+
+function trapTab(e) {
+  const root = e.currentTarget
+  if (!root) return
+  const nodes = [...root.querySelectorAll('button:not(:disabled), input:not(:disabled), [href], [tabindex]:not([tabindex="-1"])')]
+    .filter(el => el.offsetParent !== null)
+  if (!nodes.length) return
+  const first = nodes[0]
+  const last = nodes[nodes.length - 1]
+  if (e.shiftKey && document.activeElement === first) {
+    e.preventDefault()
+    last.focus()
+  } else if (!e.shiftKey && document.activeElement === last) {
+    e.preventDefault()
+    first.focus()
+  }
+}
+
+// ---- 弹窗：提交 ----
+async function submitDialog() {
+  const d = dialog.value
+  if (!d || dialogBusy.value) return
+  dialogError.value = ''
+
+  if (d.type === 'mkdir' || d.type === 'rename') {
+    const name = nameInput.value.trim()
+    if (!name) {
+      dialogError.value = '请输入名称'
+      nameInputEl.value?.focus?.()
+      return
+    }
+    if (name === '.' || name === '..' || /[\\/]/.test(name)) {
+      dialogError.value = '名称不能包含 / 或 \\，也不能是 . 或 ..'
+      nameInputEl.value?.focus?.()
+      return
+    }
+    if (d.type === 'rename' && name === d.target.name) {
+      closeDialog()
+      return
+    }
+    dialogBusy.value = true
+    try {
+      if (d.type === 'mkdir') {
+        await api.mkdir(scope.value, parentId.value, name)
+        pushToast('已新建文件夹', 'ok')
+      } else {
+        await api.rename(scope.value, d.target.id, d.target.is_dir, name)
+        pushToast('已重命名', 'ok')
+      }
+      dialogBusy.value = false
+      closeDialog()
+      await reload()
+    } catch (e) {
+      dialogError.value = e?.message || (d.type === 'mkdir' ? '新建文件夹失败' : '重命名失败')
+      dialogBusy.value = false
+    }
+    return
+  }
+
+  if (d.type === 'delete') {
+    dialogBusy.value = true
+    try {
+      await api.deleteFiles(scope.value, [{ id: d.target.id, name: d.target.name, is_dir: d.target.is_dir }])
+      pushToast('已移入回收站', 'ok')
+      dialogBusy.value = false
+      closeDialog()
+      await reload()
+      refreshCapacity().catch(() => {})
+    } catch (e) {
+      dialogError.value = e?.message || '删除失败'
+      dialogBusy.value = false
+    }
+    return
+  }
+
+  if (d.type === 'transfer') {
+    if (!transferAllowed.value) return
+    const target = transferTarget.value
+    if (!target) return
+    dialogBusy.value = true
+    try {
+      await api.transfer(
+        scope.value,
+        d.mode,
+        [{ id: d.target.id, name: d.target.name, is_dir: d.target.is_dir }],
+        target.id,
+        target.name
+      )
+      pushToast(d.mode === 'move' ? '已移动' : '已复制', 'ok')
+      dialogBusy.value = false
+      closeDialog()
+      await reload()
+      if (d.mode === 'copy') refreshCapacity().catch(() => {})
+    } catch (e) {
+      dialogError.value = e?.message || (d.mode === 'move' ? '移动失败' : '复制失败')
+      dialogBusy.value = false
+    }
   }
 }
 
@@ -510,6 +897,19 @@ watch(selectedEntry, (entry) => {
 }
 .crumb-refresh:hover { background: rgba(255, 255, 255, 0.55); }
 .crumb-refresh .icon { width: 15px; height: 15px; }
+.new-folder {
+  height: 28px;
+  padding: 0 8px;
+  gap: 4px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  border-color: transparent;
+  background: transparent;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.new-folder:hover { background: rgba(255, 255, 255, 0.55); color: var(--ink); }
+.new-folder .icon { width: 15px; height: 15px; }
 
 /* ≥769 选中条：L3（白底 + 微阴影），通栏 40px */
 .sel-bar {
@@ -681,6 +1081,152 @@ watch(selectedEntry, (entry) => {
 .link-info a:hover { text-decoration: underline; }
 .link-bar button { flex-shrink: 0; font-size: 12px; padding: 5px 10px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.65); color: var(--ink); }
 .link-bar button:hover { background: #fff; }
+.link-dl {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  border: 1px solid rgba(11, 99, 246, 0.2);
+  color: var(--accent-strong);
+  font-size: 12px;
+  font-weight: 550;
+  text-decoration: none;
+}
+.link-dl:hover { background: var(--accent-soft-2); text-decoration: none; }
+
+/* ---- 文件操作弹窗（新建 / 重命名 / 删除确认 / 移动·复制目录选择）---- */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(14, 31, 56, 0.26);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  animation: modal-fade 140ms ease-out;
+}
+.modal {
+  width: min(420px, 100%);
+  max-height: min(78vh, 640px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow: 0 24px 60px rgba(14, 31, 56, 0.24), 0 2px 8px rgba(14, 31, 56, 0.08);
+  backdrop-filter: blur(24px) saturate(1.35);
+  -webkit-backdrop-filter: blur(24px) saturate(1.35);
+  color: var(--ink);
+  animation: modal-in 160ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 14px 6px 18px;
+}
+.modal-title { margin: 0; font-size: 14.5px; font-weight: 620; }
+.modal-x { width: 28px; height: 28px; padding: 0; justify-content: center; border-radius: 8px; }
+.modal-x .icon { width: 15px; height: 15px; }
+.modal-body {
+  padding: 8px 18px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  overflow: auto;
+}
+.field-label { font-size: 12px; color: var(--ink-3); }
+.field-input {
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 10px;
+  background: #fff;
+  border: 1px solid var(--line);
+  font-size: 13px;
+}
+.modal-text { margin: 0; font-size: 13.5px; line-height: 1.6; word-break: break-word; }
+.modal-sub { margin: 0; font-size: 12px; line-height: 1.55; color: var(--ink-3); word-break: break-word; }
+.modal-hint { margin: 0; font-size: 12px; color: var(--danger); line-height: 1.5; }
+.modal-error {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.modal-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 0 18px 16px; }
+.modal-foot button { height: 34px; padding: 0 14px; border-radius: 9px; font-size: 13px; }
+button.danger-solid { background: var(--danger); color: #fff; border-color: transparent; }
+button.danger-solid:hover { background: #b02a23; border-color: transparent; }
+button.danger-solid:disabled { opacity: 0.55; }
+.t-path { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; min-height: 24px; }
+.t-crumb {
+  max-width: 100%;
+  border: none;
+  background: transparent;
+  padding: 2px 4px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.t-crumb:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent-strong); border-color: transparent; }
+.t-crumb.current { color: var(--ink); font-weight: 600; cursor: default; }
+.t-chev {
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
+  fill: none;
+  stroke: var(--ink-3);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.t-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-height: 150px;
+  max-height: 240px;
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.55);
+}
+.t-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 36px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  text-align: left;
+  font-size: 12.5px;
+  color: var(--ink);
+  flex-shrink: 0;
+}
+.t-row:hover { background: rgba(255, 255, 255, 0.85); border-color: transparent; }
+.t-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.t-empty { padding: 24px 8px; text-align: center; font-size: 12px; color: var(--ink-3); }
+@keyframes modal-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes modal-in { from { opacity: 0; transform: translateY(8px) scale(0.985); } to { opacity: 1; transform: none; } }
 
 .foot-hint {
   flex-shrink: 0;
@@ -727,6 +1273,10 @@ watch(selectedEntry, (entry) => {
   /* 窄屏：范围切换独占一行，面包屑整行可用，避免 390px 横向溢出 */
   .file-bar { flex-wrap: wrap; row-gap: 8px; }
   .crumbs-row { flex: 1 1 100%; }
+  .nf-text { display: none; }
+  .new-folder { width: 28px; padding: 0; justify-content: center; }
+  .modal-backdrop { padding: 12px; align-items: flex-end; }
+  .modal { width: 100%; max-height: 82vh; }
 }
 
 @keyframes sel-float-in {
@@ -737,13 +1287,17 @@ watch(selectedEntry, (entry) => {
 @media (prefers-reduced-motion: reduce) {
   .sk { animation: none; }
   .sel-float { animation: none; }
+  .modal-backdrop, .modal { animation: none; }
 }
 
 @media (pointer: coarse) {
   .crumb-refresh { width: 44px; height: 44px; }
+  .new-folder { width: 44px; height: 44px; padding: 0; justify-content: center; }
   .crumb { padding: 6px 6px; }
   .row { height: 48px; }
   .scope-switch { height: 36px; }
   .scope-tab { height: 30px; padding: 0 12px; }
+  .t-row { height: 44px; }
+  .modal-foot button { height: 44px; }
 }
 </style>

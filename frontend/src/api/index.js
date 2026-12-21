@@ -51,6 +51,32 @@ export const api = {
   // 下载直链：GET /api/files/download/{scope}/{id}
   downloadUrl: (id, scope = 'personal') =>
     req(`/api/files/download/${encodeURIComponent(scope)}/${encodeURIComponent(id)}`),
+  // 新建文件夹
+  mkdir: (scope, parentId, name) => req('/api/files/mkdir', {
+    method: 'POST',
+    body: JSON.stringify({ scope, parent_id: parentId, name })
+  }),
+  // 重命名文件/文件夹
+  rename: (scope, id, isDir, name) => req('/api/files/rename', {
+    method: 'POST',
+    body: JSON.stringify({ scope, id, is_dir: !!isDir, name })
+  }),
+  // 删除（移入回收站）；items: [{ id, name, is_dir }]
+  deleteFiles: (scope, items) => req('/api/files/delete', {
+    method: 'POST',
+    body: JSON.stringify({ scope, items })
+  }),
+  // 移动/复制到目标目录；action: 'move' | 'copy'
+  transfer: (scope, action, items, targetId, targetName) => req('/api/files/transfer', {
+    method: 'POST',
+    body: JSON.stringify({
+      scope,
+      action,
+      items,
+      target_id: targetId,
+      target_name: targetName || ''
+    })
+  }),
   // 云盘容量：{ total, used, free, updated_at }（单位字节；未登录返回 401 JSON error）
   capacity: () => req('/api/capacity')
 }

@@ -18,8 +18,8 @@ use config::AppConfig;
 use driver::cloud189::Cloud189Driver;
 use driver::mock::MockDriver;
 use driver::{
-    AuthProvider, AuthStatus, CapacityInfo, FileDriver, FileEntry, FileScope, LoginStep, QrLogin,
-    QrPoll,
+    AuthProvider, AuthStatus, CapacityInfo, FileDriver, FileEntry, FileOpItem, FileScope,
+    LoginStep, QrLogin, QrPoll, TransferAction,
 };
 use error::ApiError;
 use rust_embed::RustEmbed;
@@ -97,7 +97,7 @@ async fn main() {
     let state = AppState {
         cfg: cfg.clone(),
         store,
-        mock: Arc::new(MockDriver),
+        mock: Arc::new(MockDriver::new()),
         c189: c189.clone(),
         auth: c189,
     };
@@ -164,6 +164,10 @@ fn build_app(state: AppState) -> Router {
             "/api/files/download/{id}",
             get(download_url_personal_legacy),
         )
+        .route("/api/files/mkdir", post(create_folder))
+        .route("/api/files/rename", post(rename_entry))
+        .route("/api/files/delete", post(delete_entries))
+        .route("/api/files/transfer", post(transfer_entries))
         .route("/api/capacity", get(capacity))
         .route("/api/upload/session", post(upload_session))
         .with_state(state)
@@ -375,6 +379,173 @@ async fn resolve_download(
     let url = st.active().download_url(scope, file_id).await?;
     info!(%scope, file_id, driver, "获取下载直链成功");
     Ok(Json(serde_json::json!({ "url": url })))
+}
+
+// ---------- 文件操作（新建 / 重命名 / 删除 / 移动 / 复制）----------
+
+fn validate_entry_name(raw: &str, what: &str) -> Result<String, ApiError> {
+    let name = raw.trim();
+    if name.is_empty() {
+        return Err(ApiError::invalid_input(format!("{what}不能为空")));
+    }
+    if name.chars().count() > 255 {
+        return Err(ApiError::invalid_input(format!(
+            "{what}过长（最多 255 个字符）"
+        )));
+    }
+    if name == "." || name == ".." || name.contains(['/', '\\']) {
+        return Err(ApiError::invalid_input(format!(
+            "{what}不能包含 / 或 \\，也不能是 . 或 .."
+        )));
+    }
+    if name.chars().any(|c| c.is_control()) {
+        return Err(ApiError::invalid_input(format!("{what}不能包含控制字符")));
+    }
+    Ok(name.to_string())
+}
+
+fn validate_dir_id(scope: FileScope, id: &str, what: &str) -> Result<(), ApiError> {
+    if scope == FileScope::Personal && id.trim().parse::<i64>().is_err() {
+        return Err(ApiError::invalid_input(format!("个人云{what}必须为整数")));
+    }
+    Ok(())
+}
+
+fn validate_items(items: &[FileOpItem]) -> Result<(), ApiError> {
+    if items.is_empty() {
+        return Err(ApiError::invalid_input("请选择要操作的文件或文件夹"));
+    }
+    if items.len() > 100 {
+        return Err(ApiError::invalid_input("单次最多操作 100 项"));
+    }
+    if items
+        .iter()
+        .any(|i| i.id.trim().is_empty() || i.name.trim().is_empty())
+    {
+        return Err(ApiError::invalid_input("条目缺少 ID 或名称"));
+    }
+    Ok(())
+}
+
+#[derive(serde::Deserialize)]
+struct MkdirReq {
+    #[serde(default)]
+    scope: FileScope,
+    parent_id: String,
+    name: String,
+}
+
+async fn create_folder(
+    State(st): State<AppState>,
+    payload: Result<Json<MkdirReq>, JsonRejection>,
+) -> Result<Json<FileEntry>, ApiError> {
+    let Json(body) = payload
+        .map_err(|e| ApiError::invalid_input(format!("请求体格式错误：{}", e.body_text())))?;
+    validate_dir_id(body.scope, &body.parent_id, "目录 ID")?;
+    let name = validate_entry_name(&body.name, "文件夹名称")?;
+    let entry = st
+        .active()
+        .mkdir(body.scope, &body.parent_id, &name)
+        .await?;
+    info!(
+        scope = %body.scope,
+        parent_id = body.parent_id,
+        folder_id = %entry.id,
+        "新建文件夹完成"
+    );
+    Ok(Json(entry))
+}
+
+#[derive(serde::Deserialize)]
+struct RenameReq {
+    #[serde(default)]
+    scope: FileScope,
+    id: String,
+    is_dir: bool,
+    name: String,
+}
+
+async fn rename_entry(
+    State(st): State<AppState>,
+    payload: Result<Json<RenameReq>, JsonRejection>,
+) -> Result<Json<FileEntry>, ApiError> {
+    let Json(body) = payload
+        .map_err(|e| ApiError::invalid_input(format!("请求体格式错误：{}", e.body_text())))?;
+    validate_dir_id(body.scope, &body.id, "文件 ID")?;
+    let name = validate_entry_name(&body.name, "新名称")?;
+    let entry = st
+        .active()
+        .rename(body.scope, &body.id, body.is_dir, &name)
+        .await?;
+    info!(scope = %body.scope, id = body.id, new_name = %name, "重命名完成");
+    Ok(Json(entry))
+}
+
+#[derive(serde::Deserialize)]
+struct DeleteReq {
+    #[serde(default)]
+    scope: FileScope,
+    items: Vec<FileOpItem>,
+}
+
+async fn delete_entries(
+    State(st): State<AppState>,
+    payload: Result<Json<DeleteReq>, JsonRejection>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let Json(body) = payload
+        .map_err(|e| ApiError::invalid_input(format!("请求体格式错误：{}", e.body_text())))?;
+    validate_items(&body.items)?;
+    st.active().delete(body.scope, &body.items).await?;
+    info!(scope = %body.scope, count = body.items.len(), "删除完成");
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+#[derive(serde::Deserialize)]
+struct TransferReq {
+    #[serde(default)]
+    scope: FileScope,
+    action: TransferAction,
+    items: Vec<FileOpItem>,
+    target_id: String,
+    #[serde(default)]
+    target_name: String,
+}
+
+async fn transfer_entries(
+    State(st): State<AppState>,
+    payload: Result<Json<TransferReq>, JsonRejection>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let Json(body) = payload
+        .map_err(|e| ApiError::invalid_input(format!("请求体格式错误：{}", e.body_text())))?;
+    validate_items(&body.items)?;
+    validate_dir_id(body.scope, &body.target_id, "目标目录 ID")?;
+    if body.items.iter().any(|i| i.id == body.target_id) {
+        return Err(ApiError::invalid_input(
+            "不能将文件夹移动到自身内部，请选择其他目录",
+        ));
+    }
+    let target_name = body.target_name.trim();
+    let label = match body.action {
+        TransferAction::Move => "移动",
+        TransferAction::Copy => "复制",
+    };
+    st.active()
+        .transfer(
+            body.scope,
+            body.action,
+            &body.items,
+            &body.target_id,
+            target_name,
+        )
+        .await?;
+    info!(
+        scope = %body.scope,
+        action = label,
+        count = body.items.len(),
+        target_id = body.target_id,
+        "{label}完成"
+    );
+    Ok(Json(serde_json::json!({ "ok": true })))
 }
 
 // ---------- 容量 ----------
