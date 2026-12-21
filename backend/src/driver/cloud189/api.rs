@@ -309,6 +309,7 @@ pub(super) fn combine_capacity(resp: &CapacityInfoResp, updated_at: String) -> C
             total: resp.total_size.max(0),
             used: 0,
             free: 0,
+            merged: true,
             updated_at,
             personal,
             family,
@@ -317,10 +318,20 @@ pub(super) fn combine_capacity(resp: &CapacityInfoResp, updated_at: String) -> C
     let total: i64 = scopes.iter().map(|s| s.total).sum();
     let used: i64 = scopes.iter().map(|s| s.used).sum();
     let free: i64 = scopes.iter().map(|s| s.free).sum();
+    // 存储融合判定：上游顶层 totalSize 为各容量域之和时，表示共用一个容量池；
+    // 非融合账户顶层 totalSize 只等于个人云自身容量（各域独立）。
+    // 判定不准时可用配置 capacity_mode=merged/split 强制指定。
+    let merged = match (&personal, &family) {
+        (Some(p), Some(f)) => {
+            resp.total_size > 0 && resp.total_size == p.total.saturating_add(f.total)
+        }
+        _ => true,
+    };
     CapacityInfo {
         total,
         used,
         free,
+        merged,
         updated_at,
         personal,
         family,

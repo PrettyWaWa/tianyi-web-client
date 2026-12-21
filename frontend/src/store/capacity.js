@@ -7,7 +7,7 @@ import { computed, reactive } from 'vue'
 import { api } from '../api'
 import { usedPercent, usageLevel } from '../utils/format'
 
-/** @type {{status:'idle'|'loading'|'ok'|'empty'|'error', data:null|{total:number,used:number,free:number,updated_at:string,personal?:{total:number,used:number,free:number},family?:{total:number,used:number,free:number}}, error:string}} */
+/** @type {{status:'idle'|'loading'|'ok'|'empty'|'error', data:null|{total:number,used:number,free:number,updated_at:string,merged:boolean,personal?:{total:number,used:number,free:number},family?:{total:number,used:number,free:number}}, error:string}} */
 export const capacityStore = reactive({
   status: 'idle',
   data: null,
@@ -54,9 +54,12 @@ function normalize(raw) {
     total,
     used,
     free,
-    updated_at: typeof raw.updated_at === 'string' ? raw.updated_at : ''
+    updated_at: typeof raw.updated_at === 'string' ? raw.updated_at : '',
+    // 存储融合标记：缺失/非 false 一律按「已融合」处理（合计单池）
+    merged: raw.merged !== false
   }
-  // family 未开通时后端省略该字段；mock 驱动只返回 personal
+  // family 未开通时后端省略该字段；mock 驱动只返回 personal。
+  // 已融合账户下 total/used/free 即合计；未融合账户下 personal / family 是两个独立容量池。
   const personal = normalizeBucket(raw.personal)
   const family = normalizeBucket(raw.family)
   if (personal) out.personal = personal
@@ -150,3 +153,36 @@ export const pct = computed(() => {
 
 /** 'ok' | 'warn' | 'danger' */
 export const level = computed(() => usageLevel(pct.value))
+
+/** 是否存储融合：data?.merged !== false（无数据/字段缺失一律按已融合处理） */
+export const isMerged = computed(() => capacityStore.data?.merged !== false)
+
+/**
+ * 紧凑入口（侧栏卡 / 环 / header 胶囊）使用的展示域：
+ *  - 已融合：合计 { total, used, free }，label 为空；
+ *  - 未融合：个人云池（无 personal 则家庭云池），label 为「个人云」/「家庭云」。
+ * 返回对象额外带 label 字段，便于入口标题与 aria 播报同源。
+ */
+export const primaryScope = computed(() => {
+  const d = capacityStore.data
+  if (!d) return null
+  if (d.merged === false) {
+    if (d.personal) return { ...d.personal, label: '个人云' }
+    if (d.family) return { ...d.family, label: '家庭云' }
+  }
+  return { total: d.total, used: d.used, free: d.free, label: '' }
+})
+
+/** 某个容量域的已用百分比（0-100 整数）；无数据/非法返回 null */
+export function scopePct(bucket) {
+  if (!bucket) return null
+  return usedPercent(bucket.total, bucket.used)
+}
+
+/** 某个容量域的状态级别：'ok' | 'warn' | 'danger' */
+export function scopeLevel(bucket) {
+  return usageLevel(scopePct(bucket))
+}
+
+/** 紧凑入口展示域的百分比 */
+export const primaryPct = computed(() => scopePct(primaryScope.value))

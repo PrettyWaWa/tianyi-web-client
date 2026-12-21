@@ -7,7 +7,7 @@
     @click="emit('open', $event)"
   >
     <span class="cap-head">
-      <span class="cap-title">存储空间</span>
+      <span class="cap-title">{{ titleText }}</span>
       <span class="cap-pct">{{ pctText }}</span>
     </span>
     <span class="meter" aria-hidden="true">
@@ -19,15 +19,21 @@
 
 <script setup>
 import { computed } from 'vue'
-import { capacityStore, pct, level } from '../store/capacity'
+import { primaryScope, primaryPct, scopeLevel } from '../store/capacity'
 import { formatBytes, usageSentence } from '../utils/format'
 
 const emit = defineEmits(['open'])
 
-const used = computed(() => (capacityStore.data ? capacityStore.data.used : null))
-const total = computed(() => (capacityStore.data ? capacityStore.data.total : null))
+// 展示域：已融合=合计；未融合=个人云池（无则家庭云），与环形/胶囊同源
+const scope = computed(() => primaryScope.value)
+const pct = computed(() => primaryPct.value)
+const level = computed(() => scopeLevel(scope.value))
+const used = computed(() => (scope.value ? scope.value.used : null))
+const total = computed(() => (scope.value ? scope.value.total : null))
+const label = computed(() => (scope.value ? scope.value.label : ''))
+const titleText = computed(() => (label.value ? `存储空间 · ${label.value}` : '存储空间'))
 const pctText = computed(() => (pct.value === null ? '—' : `${pct.value}%`))
-const sentence = computed(() => usageSentence(pct.value, used.value, total.value))
+const sentence = computed(() => usageSentence(pct.value, used.value, total.value, label.value))
 </script>
 
 <style scoped>
@@ -50,7 +56,7 @@ const sentence = computed(() => usageSentence(pct.value, used.value, total.value
   border-color: var(--line-2);
 }
 .cap-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-.cap-title { font-size: 11.5px; color: var(--ink-3); letter-spacing: 0.02em; }
+.cap-title { font-size: 11.5px; color: var(--ink-3); letter-spacing: 0.02em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cap-pct { font-size: 12px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
 .cap-sub {
   font-size: 11.5px;

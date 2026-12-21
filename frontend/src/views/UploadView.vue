@@ -74,7 +74,7 @@
 
 <script setup>
 import { computed, ref } from 'vue'
-import { capacityStore } from '../store/capacity'
+import { primaryScope } from '../store/capacity'
 import { formatBytes } from '../utils/format'
 
 const dragging = ref(false)
@@ -82,10 +82,11 @@ const tasks = ref([])
 const inputRef = ref(null)
 let nextId = 1
 
+// 与侧栏卡/环/胶囊同源：已融合读合计 free，未融合读 primaryScope（个人云池）free
 const freeText = computed(() => {
-  const data = capacityStore.data
-  if (!data) return '—'
-  return formatBytes(data.free)
+  const scope = primaryScope.value
+  if (!scope) return '—'
+  return formatBytes(scope.free)
 })
 
 function pickFiles() { inputRef.value?.click() }

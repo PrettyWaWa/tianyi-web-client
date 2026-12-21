@@ -25,14 +25,19 @@
 
 <script setup>
 import { computed } from 'vue'
-import { capacityStore, pct, level } from '../store/capacity'
+import { primaryScope, primaryPct, scopeLevel } from '../store/capacity'
 import { usageSentence } from '../utils/format'
 
 const emit = defineEmits(['open'])
 
 const C = 2 * Math.PI * 13
-const used = computed(() => (capacityStore.data ? capacityStore.data.used : null))
-const total = computed(() => (capacityStore.data ? capacityStore.data.total : null))
+// 展示域：已融合=合计；未融合=个人云池（无则家庭云），与侧栏卡/胶囊同源
+const scope = computed(() => primaryScope.value)
+const pct = computed(() => primaryPct.value)
+const level = computed(() => scopeLevel(scope.value))
+const used = computed(() => (scope.value ? scope.value.used : null))
+const total = computed(() => (scope.value ? scope.value.total : null))
+const label = computed(() => (scope.value ? scope.value.label : ''))
 
 const offset = computed(() => {
   if (pct.value === null) return C
@@ -40,8 +45,8 @@ const offset = computed(() => {
   return C * (1 - p / 100)
 })
 
-// 与 progressbar 的 aria-valuetext 同源：未知时为「容量未知」
-const sentence = computed(() => usageSentence(pct.value, used.value, total.value))
+// 与 progressbar 的 aria-valuetext 同源：未知时为「容量未知」（未融合时带域前缀）
+const sentence = computed(() => usageSentence(pct.value, used.value, total.value, label.value))
 </script>
 
 <style scoped>

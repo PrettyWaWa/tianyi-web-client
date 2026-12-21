@@ -15,6 +15,9 @@ pub struct AppConfig {
     /// auto / cloud189：始终使用天翼云盘真实驱动；mock 仅用于测试或显式调试
     #[serde(default = "default_driver")]
     pub driver: String,
+    /// 容量展示口径：auto（按上游数据自动判断是否存储融合）/ merged（强制按融合池）/ split（强制分项）
+    #[serde(default = "default_capacity_mode")]
+    pub capacity_mode: String,
 }
 
 fn default_version() -> u32 {
@@ -26,6 +29,9 @@ fn default_port() -> u16 {
 fn default_driver() -> String {
     "auto".into()
 }
+fn default_capacity_mode() -> String {
+    "auto".into()
+}
 
 impl Default for AppConfig {
     fn default() -> Self {
@@ -33,6 +39,7 @@ impl Default for AppConfig {
             version: default_version(),
             port: default_port(),
             driver: default_driver(),
+            capacity_mode: default_capacity_mode(),
         }
     }
 }
@@ -81,10 +88,16 @@ impl AppConfig {
             bail!("配置文件 {path} 中 port 不能为 0");
         }
         match self.driver.as_str() {
-            "auto" | "mock" | "cloud189" => Ok(()),
+            "auto" | "mock" | "cloud189" => {}
             other => {
                 bail!("配置文件 {path} 中 driver={other:?} 非法，可选值：auto、mock、cloud189")
             }
+        }
+        match self.capacity_mode.as_str() {
+            "auto" | "merged" | "split" => Ok(()),
+            other => bail!(
+                "配置文件 {path} 中 capacity_mode={other:?} 非法，可选值：auto、merged、split"
+            ),
         }
     }
 }
@@ -121,14 +134,17 @@ mod tests {
         assert_eq!(cfg.version, CONFIG_VERSION);
         assert_eq!(cfg.port, 8090);
         assert_eq!(cfg.driver, "auto");
+        assert_eq!(cfg.capacity_mode, "auto");
 
         // 默认配置已落盘（含 version）且可再次读取
         let raw = std::fs::read_to_string(&path).unwrap();
         assert!(raw.contains("\"version\": 1"), "{raw}");
+        assert!(raw.contains("\"capacity_mode\": \"auto\""), "{raw}");
         let saved: AppConfig = serde_json::from_str(&raw).unwrap();
         assert_eq!(saved.version, CONFIG_VERSION);
         assert_eq!(saved.port, 8090);
         assert_eq!(saved.driver, "auto");
+        assert_eq!(saved.capacity_mode, "auto");
     }
 
     #[test]
@@ -156,6 +172,7 @@ mod tests {
         assert_eq!(cfg.version, CONFIG_VERSION);
         assert_eq!(cfg.port, 9001);
         assert_eq!(cfg.driver, "auto");
+        assert_eq!(cfg.capacity_mode, "auto");
         // 加载过程不擅自重写旧文件
         assert_eq!(std::fs::read_to_string(&path).unwrap(), legacy);
     }
@@ -206,6 +223,7 @@ mod tests {
         for body in [
             r#"{"version": 1, "port": 0, "driver": "mock"}"#,
             r#"{"version": 1, "port": 8090, "driver": "cloud99"}"#,
+            r#"{"version": 1, "port": 8090, "driver": "mock", "capacity_mode": "fused"}"#,
         ] {
             std::fs::write(&path, body).unwrap();
             let err = AppConfig::load_or_create(&path).unwrap_err().to_string();

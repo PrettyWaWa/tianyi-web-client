@@ -332,8 +332,19 @@ async fn download_url(
 // ---------- 容量 ----------
 
 async fn capacity(State(st): State<AppState>) -> Result<Json<CapacityInfo>, ApiError> {
-    let info = st.active().capacity().await?;
-    debug!(total = info.total, used = info.used, "容量统计获取成功");
+    let mut info = st.active().capacity().await?;
+    // 配置可强制覆盖自动判定，兼容「存储融合 / 未融合」两类账户
+    match st.cfg.capacity_mode.as_str() {
+        "merged" => info.merged = true,
+        "split" => info.merged = false,
+        _ => {}
+    }
+    debug!(
+        total = info.total,
+        used = info.used,
+        merged = info.merged,
+        "容量统计获取成功"
+    );
     Ok(Json(info))
 }
 

@@ -335,6 +335,8 @@ fn capacity_combines_personal_and_family_scopes() {
     assert_eq!(info.used, 2_816_715_608_911);
     assert_eq!(info.free, 5_995_839_007_921);
     assert_eq!(info.used + info.free, info.total);
+    // 顶层 totalSize = 个人云 + 家庭云 → 存储融合账户
+    assert!(info.merged);
     let p = info.personal.unwrap();
     assert_eq!(p.total, 4_414_508_105_728);
     assert_eq!(p.used, 499_589_869_441);
@@ -359,6 +361,35 @@ fn capacity_without_family_scope_uses_personal_only() {
     assert_eq!(info.free, 805_306_368);
     assert!(info.personal.is_some());
     assert!(info.family.is_none());
+    // 只有一个容量域时不存在「分开」问题，按融合池展示
+    assert!(info.merged);
+}
+
+#[test]
+fn capacity_non_fused_account_keeps_scopes_separate() {
+    // 未融合账户：顶层 totalSize 只等于个人云自身容量（4T），家庭云空间独立（1G）
+    let resp: CapacityInfoResp = serde_json::from_value(json!({
+        "res_code": 0,
+        "res_message": "成功",
+        "totalSize": 4_414_508_105_728i64,
+        "cloudCapacityInfo": {
+            "totalSize": 4_414_508_105_728i64,
+            "usedSize": 499_589_869_441i64,
+            "freeSize": 3_914_918_236_287i64
+        },
+        "familyCapacityInfo": {
+            "totalSize": 1_073_741_824i64,
+            "usedSize": 10i64,
+            "freeSize": 1_073_741_814i64
+        }
+    }))
+    .unwrap();
+    let info = combine_capacity(&resp, "2026-12-21 15:40:00".into());
+    assert!(!info.merged);
+    assert_eq!(info.personal.as_ref().unwrap().total, 4_414_508_105_728);
+    assert_eq!(info.family.as_ref().unwrap().total, 1_073_741_824);
+    // 合计值仍为两域之和，供需要时展示
+    assert_eq!(info.total, 4_414_508_105_728i64 + 1_073_741_824i64);
 }
 
 // ---------- 登录状态机前置校验（不触网）----------

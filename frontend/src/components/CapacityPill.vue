@@ -15,13 +15,18 @@
 
 <script setup>
 import { computed } from 'vue'
-import { capacityStore, pct, level } from '../store/capacity'
+import { primaryScope, primaryPct, scopeLevel } from '../store/capacity'
 import { usageSentence } from '../utils/format'
 
 const emit = defineEmits(['open'])
-const used = computed(() => (capacityStore.data ? capacityStore.data.used : null))
-const total = computed(() => (capacityStore.data ? capacityStore.data.total : null))
-const sentence = computed(() => usageSentence(pct.value, used.value, total.value))
+// 展示域：已融合=合计；未融合=个人云池（无则家庭云），与侧栏卡/环同源
+const scope = computed(() => primaryScope.value)
+const pct = computed(() => primaryPct.value)
+const level = computed(() => scopeLevel(scope.value))
+const used = computed(() => (scope.value ? scope.value.used : null))
+const total = computed(() => (scope.value ? scope.value.total : null))
+const label = computed(() => (scope.value ? scope.value.label : ''))
+const sentence = computed(() => usageSentence(pct.value, used.value, total.value, label.value))
 </script>
 
 <style scoped>

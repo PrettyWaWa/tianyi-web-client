@@ -61,15 +61,19 @@ function pad(n) {
 
 /**
  * 容量播报句（环形 aria-label 与 progressbar aria-valuetext 共用同一句）。
- * 未知时返回「容量未知」，绝不出现 0%。
+ * 未知时返回「容量未知」（带域标签时为「个人云容量未知」），绝不出现 0%。
  * @param {number|null} pct
  * @param {unknown} used
  * @param {unknown} total
+ * @param {string} [label] 容量域名称（未融合账户的「个人云」/「家庭云」）；合计池留空
  * @returns {string}
  */
-export function usageSentence(pct, used, total) {
-  if (pct === null || pct === undefined || !Number.isFinite(Number(pct))) return '容量未知'
-  return `存储 ${Math.round(Number(pct))}%，已用 ${formatBytes(used)}，共 ${formatBytes(total)}`
+export function usageSentence(pct, used, total, label = '') {
+  const prefix = label ? `${label}，` : ''
+  if (pct === null || pct === undefined || !Number.isFinite(Number(pct))) {
+    return label ? `${label}容量未知` : '容量未知'
+  }
+  return `${prefix}存储 ${Math.round(Number(pct))}%，已用 ${formatBytes(used)}，共 ${formatBytes(total)}`
 }
 
 /**

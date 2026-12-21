@@ -169,6 +169,7 @@ impl FileDriver for MockDriver {
             total: scope.total,
             used: scope.used,
             free: scope.free,
+            merged: true,
             updated_at: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
             personal: Some(scope),
             family: None,

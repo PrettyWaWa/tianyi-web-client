@@ -25,12 +25,14 @@ pub struct CapacityScope {
 }
 
 /// 云盘容量概况（字节）；`total/used/free` 为账号下各容量域的合计（个人云 + 家庭云）
+/// `merged=true` 表示存储融合账户（各容量域共用一个池），`false` 表示各域独立
 /// `updated_at` 为采集时刻的本地时间
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CapacityInfo {
     pub total: i64,
     pub used: i64,
     pub free: i64,
+    pub merged: bool,
     pub updated_at: String,
     /// 个人云明细（驱动不返回时省略）
     #[serde(skip_serializing_if = "Option::is_none")]

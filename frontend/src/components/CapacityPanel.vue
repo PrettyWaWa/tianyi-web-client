@@ -30,39 +30,88 @@
       </div>
     </header>
 
-    <section class="hero">
-      <p class="hero-num">
-        <span class="num">{{ pct === null ? '—' : pct }}</span>
-        <span v-if="pct !== null" class="unit">%</span>
-      </p>
-      <div
-        v-if="pct !== null"
-        class="meter lg"
-        role="progressbar"
-        aria-valuemin="0"
-        aria-valuemax="100"
-        :aria-valuenow="pct"
-        :aria-valuetext="sentence"
-        aria-label="存储空间使用率"
-      >
-        <i :class="level" :style="{ width: pct + '%' }"></i>
-      </div>
-      <p class="hero-sub">{{ heroSub }}</p>
-    </section>
+    <!-- 已融合（或无数据）：单一容量池，合计展示 -->
+    <template v-if="!isSplit">
+      <section class="hero">
+        <p class="hero-num">
+          <span class="num">{{ pct === null ? '—' : pct }}</span>
+          <span v-if="pct !== null" class="unit">%</span>
+        </p>
+        <div
+          v-if="pct !== null"
+          class="meter lg"
+          role="progressbar"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          :aria-valuenow="pct"
+          :aria-valuetext="sentence"
+          aria-label="存储空间使用率"
+        >
+          <i :class="level" :style="{ width: pct + '%' }"></i>
+        </div>
+        <p class="hero-sub">{{ heroSub }}</p>
+      </section>
 
-    <div class="l2 rows">
-      <div class="row">
-        <span class="label">总容量</span>
-        <span class="value">{{ formatBytes(total) }}</span>
+      <div class="l2 rows">
+        <div class="row">
+          <span class="label">总容量</span>
+          <span class="value">{{ formatBytes(total) }}</span>
+        </div>
+        <div class="row">
+          <span class="label">已用</span>
+          <span class="value">{{ formatBytes(used) }}</span>
+        </div>
+        <div class="row">
+          <span class="label">可用</span>
+          <span class="value">{{ formatBytes(free) }}</span>
+        </div>
       </div>
-      <div class="row">
-        <span class="label">已用</span>
-        <span class="value">{{ formatBytes(used) }}</span>
-      </div>
-      <div class="row">
-        <span class="label">可用</span>
-        <span class="value">{{ formatBytes(free) }}</span>
-      </div>
+    </template>
+
+    <!-- 未融合：个人云 / 家庭云是两个独立容量池，不展示合计三行（避免误以为可混用） -->
+    <div v-else class="scopes">
+      <section v-if="personal" class="hero">
+        <p class="scope-name">个人云</p>
+        <p class="hero-num">
+          <span class="num">{{ personalPct === null ? '—' : personalPct }}</span>
+          <span v-if="personalPct !== null" class="unit">%</span>
+        </p>
+        <div
+          v-if="personalPct !== null"
+          class="meter lg"
+          role="progressbar"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          :aria-valuenow="personalPct"
+          :aria-valuetext="personalSentence"
+          aria-label="个人云存储空间使用率"
+        >
+          <i :class="personalLevel" :style="{ width: personalPct + '%' }"></i>
+        </div>
+        <p class="hero-sub">{{ personalSub }}</p>
+      </section>
+
+      <section v-if="family" class="l2 scope-card">
+        <div class="scope-card-in">
+          <p class="scope-head">
+            <span class="scope-name">家庭云</span>
+            <span class="scope-pct">{{ familyPct === null ? '—' : familyPct + '%' }}</span>
+          </p>
+          <div
+            v-if="familyPct !== null"
+            class="meter"
+            role="progressbar"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            :aria-valuenow="familyPct"
+            :aria-valuetext="familySentence"
+            aria-label="家庭云存储空间使用率"
+          >
+            <i :class="familyLevel" :style="{ width: familyPct + '%' }"></i>
+          </div>
+          <p class="scope-sub">{{ familySub }}</p>
+        </div>
+      </section>
     </div>
 
     <p class="updated">更新时间 {{ updatedText }}</p>
@@ -80,7 +129,7 @@
 
 <script setup>
 import { computed, inject, nextTick, onMounted, ref } from 'vue'
-import { capacityStore, ensureCapacity, refreshCapacity, pct, level } from '../store/capacity'
+import { capacityStore, ensureCapacity, refreshCapacity, pct, level, scopePct, scopeLevel } from '../store/capacity'
 import { formatBytes, formatDateTime, usageSentence } from '../utils/format'
 
 const emit = defineEmits(['close'])
@@ -106,6 +155,37 @@ const heroSub = computed(() => {
   if (status.value === 'error') return '容量读取失败'
   return '容量未知'
 })
+
+// --- 未融合账户：个人云 / 家庭云 两个独立容量池 ---
+const personal = computed(() => capacityStore.data?.personal || null)
+const family = computed(() => capacityStore.data?.family || null)
+// 仅当明确未融合且确有分域数据时走分域展示；否则（已融合 / empty / 未知）走合计单池
+const isSplit = computed(
+  () => capacityStore.data?.merged === false && !!(personal.value || family.value)
+)
+
+function scopeSub(bucket, value) {
+  if (value === null || !bucket) {
+    if (status.value === 'loading') return '正在读取容量信息…'
+    if (status.value === 'error') return '容量读取失败'
+    return '容量未知'
+  }
+  return `已用 ${formatBytes(bucket.used)} / 共 ${formatBytes(bucket.total)}`
+}
+
+const personalPct = computed(() => scopePct(personal.value))
+const personalLevel = computed(() => scopeLevel(personal.value))
+const personalSub = computed(() => scopeSub(personal.value, personalPct.value))
+const personalSentence = computed(() =>
+  usageSentence(personalPct.value, personal.value?.used, personal.value?.total, '个人云')
+)
+
+const familyPct = computed(() => scopePct(family.value))
+const familyLevel = computed(() => scopeLevel(family.value))
+const familySub = computed(() => scopeSub(family.value, familyPct.value))
+const familySentence = computed(() =>
+  usageSentence(familyPct.value, family.value?.used, family.value?.total, '家庭云')
+)
 
 function refresh() {
   if (loading.value) return
@@ -162,6 +242,34 @@ onMounted(() => {
 .value { color: var(--ink); font-variant-numeric: tabular-nums; text-align: right; }
 
 .updated { font-size: 11.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+
+/* 未融合账户：分域展示 */
+.scopes { display: flex; flex-direction: column; gap: 16px; }
+.scope-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+  letter-spacing: 0.02em;
+  line-height: 1.2;
+}
+.scope-card-in {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px 13px;
+}
+.scope-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.scope-pct {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.scope-sub {
+  font-size: 11.5px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
 
 .err {
   display: flex;

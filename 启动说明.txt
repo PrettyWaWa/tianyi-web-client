@@ -18,7 +18,7 @@
   敏感数据文件已由仓库根 .gitignore 排除；Cargo.lock 与 package-lock.json 需随仓库提交。
   API 错误统一返回 {"error":{"code":"...","message":"..."}}，前端按 code 区分处理。
   /api/auth/status 同时下发驱动名称/接入方式/登录存储/后端地址，设置页直接渲染，不在前端硬编码。
-  /api/capacity 返回账号容量（total/used/free 为个人云+家庭云合计，附 personal/family 明细分项）；前端在侧栏存储卡/环、header 胶囊、容量详情抽屉和设置页展示。
+  /api/capacity 返回账号容量（total/used/free 为个人云+家庭云合计，附 personal/family 明细分项与 merged 融合标记）；存储融合账户展示单一合并容量池，未融合账户按个人云/家庭云分域展示。
   未登录时前端停留在登录界面；后端文件接口返回 401，不再回退内置 Mock 数据（仅显式配置 driver=mock 时用于测试/调试）。
   日志：默认 info，可用 RUST_LOG 调整（如 RUST_LOG=debug 查看每次请求与扫码轮询细节）；不记录密码、验证码、token、Cookie、直链等敏感内容。
 
@@ -30,7 +30,7 @@
   左侧「插件中心」可启用/停用插件（内置「存储容量」插件提供容量抽屉与设置分组）；后续插件按 frontend/src/plugins/registry.js 的 activate(ctx) 契约注册 nav/view/drawerPanel/fileAction/headerAction/settingsSection 等贡献点。
 
 四、数据文件（都在 backend/data/ 下，属于本机隐私，不要提交仓库）
-  config.json   配置：version（当前为 1，旧文件缺省按 1 兼容）/ port / driver（默认 auto 始终使用天翼云盘真实驱动；仅显式 mock 用于测试/调试；文件不存在时自动创建，JSON 损坏、version 不受支持或取值非法会报错退出且不覆盖原文件）
+  config.json   配置：version（当前为 1，旧文件缺省按 1 兼容）/ port / driver（默认 auto 始终使用天翼云盘真实驱动；仅显式 mock 用于测试/调试；文件不存在时自动创建，JSON 损坏、version 不受支持或取值非法会报错退出且不覆盖原文件）/ capacity_mode（auto 默认按上游数据自动判断是否存储融合；merged 强制按融合池展示；split 强制按个人云/家庭云分域展示）
   session.json  云盘会话（sessionKey/token），已含敏感凭据
   device.json   设备指纹 + DEVICEID（复用可减少短信二次校验）
 
@@ -46,7 +46,7 @@
     types.rs 强类型响应 / util.rs 签名与参数工具 / auth.rs 登录流程 / api.rs 文件接口
 
 七、测试与检查
-  cd backend && cargo test          # 47 项：驱动单测 + 配置单测 + 路由集成测试（不触网、不读写真实 data/）
+  cd backend && cargo test          # 49 项：驱动单测 + 配置单测 + 路由集成测试（不触网、不读写真实 data/）
   cd backend && cargo fmt --all -- --check
   cd backend && cargo clippy --all-targets --locked -- -D warnings
   cd frontend && npm run build

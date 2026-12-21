@@ -25,6 +25,15 @@ impl Fixture {
 
     /// 指定配置端口的测试夹具，用于验证后端地址来自配置而非前端硬编码
     fn new_on(driver: &str, port: u16) -> Self {
+        Self::build(driver, port, "auto")
+    }
+
+    /// 指定容量展示口径（auto / merged / split），用于验证融合/未融合账户兼容
+    fn with_capacity_mode(driver: &str, capacity_mode: &str) -> Self {
+        Self::build(driver, 8090, capacity_mode)
+    }
+
+    fn build(driver: &str, port: u16, capacity_mode: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("tianyi-api-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let session_path = dir.join("session.json");
@@ -40,6 +49,7 @@ impl Fixture {
             cfg: Arc::new(AppConfig {
                 port,
                 driver: driver.into(),
+                capacity_mode: capacity_mode.into(),
                 ..AppConfig::default()
             }),
             store,
@@ -172,7 +182,21 @@ async fn capacity_returns_mock_summary() {
     // 示例树内所有文件体积之和，与列表数据保持自洽
     assert_eq!(used, 9_055_134_644);
     assert_eq!(used + free, total);
+    assert_eq!(v["merged"], true);
     assert!(!v["updated_at"].as_str().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn capacity_mode_split_overrides_merged_flag() {
+    let f = Fixture::with_capacity_mode("mock", "split");
+    let (status, _, body) = send(&f.app, req_get("/api/capacity")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body_json(&body)["merged"], false);
+
+    let f = Fixture::with_capacity_mode("mock", "merged");
+    let (status, _, body) = send(&f.app, req_get("/api/capacity")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body_json(&body)["merged"], true);
 }
 
 #[tokio::test]
