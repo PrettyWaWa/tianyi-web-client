@@ -227,14 +227,22 @@ mod tests {
     }
 
     #[test]
-    fn failure_to_create_parent_dir_returns_error() {
+    fn path_below_regular_file_returns_error_without_silent_fallback() {
         let dir = TempDir::new();
-        // blocker 是普通文件，无法在其下创建目录
+        // blocker 是普通文件，不能在其下创建配置
         let blocker = dir.join("blocker");
         std::fs::write(&blocker, "x").unwrap();
         let path = dir.join("blocker/config.json");
 
         let err = AppConfig::load_or_create(&path).unwrap_err().to_string();
-        assert!(err.contains("创建配置目录"), "{err}");
+        // Windows 读取时返回 NotFound，随后在创建目录时失败；Unix 读取直接返回 ENOTDIR。
+        // 两种平台都必须显式失败、保留原文件，且不能静默回退默认值。
+        assert!(err.contains("blocker"), "{err}");
+        assert!(
+            err.contains("创建配置目录") || err.contains("读取配置文件"),
+            "{err}"
+        );
+        assert_eq!(std::fs::read_to_string(&blocker).unwrap(), "x");
+        assert!(!Path::new(&path).exists());
     }
 }
