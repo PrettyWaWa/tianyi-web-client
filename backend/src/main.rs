@@ -7,21 +7,22 @@ mod upload;
 #[cfg(test)]
 mod tests;
 
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
-use axum::extract::{MatchedPath, Path, Query, Request, State};
+use axum::extract::{DefaultBodyLimit, MatchedPath, Path, Query, Request, State};
 use axum::http::{header, Method, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
+use base64::Engine as _;
 use config::AppConfig;
 use driver::cloud189::Cloud189Driver;
 use driver::mock::MockDriver;
 use driver::{
     upload_slice_count, upload_slice_size, AuthProvider, AuthStatus, CapacityInfo, FileDriver,
     FileEntry, FileOpItem, FileScope, LoginStep, QrLogin, QrPoll, TransferAction,
-    UploadInitRequest,
+    UploadInitRequest, UploadPartSpec,
 };
 use error::ApiError;
 use rust_embed::RustEmbed;
@@ -176,6 +177,11 @@ fn build_app(state: AppState) -> Router {
         .route("/api/files/transfer", post(transfer_entries))
         .route("/api/capacity", get(capacity))
         .route("/api/upload/session", post(upload_session))
+        .route("/api/upload/session/{id}/part-urls", post(upload_part_urls))
+        .route(
+            "/api/upload/session/{id}/part/{part}",
+            put(upload_part_proxy).layer(DefaultBodyLimit::max(MAX_PART_BODY_BYTES)),
+        )
         .with_state(state)
         .fallback(static_handler)
         .layer(middleware::from_fn(log_requests))
@@ -719,6 +725,151 @@ async fn upload_session(
         expires_in: Some(SESSION_TTL.as_secs()),
         file: None,
     }))
+}
+
+// ---------- 上传（M2：分片地址 + 中转兜底）----------
+
+/// 分片中转上传单次请求体上限：覆盖 50 MiB 分片并留余量（超大文件的分片会继续放大）
+const MAX_PART_BODY_BYTES: usize = 256 * 1024 * 1024;
+/// 单次最多申请的分片地址数量（分片信息过多会被上游拒绝）
+const MAX_PART_URLS_PER_REQ: usize = 50;
+
+#[derive(serde::Deserialize)]
+struct PartSpecReq {
+    parts: Vec<UploadPartSpec>,
+}
+
+#[derive(serde::Deserialize)]
+struct PartProxyQuery {
+    /// 分片字节 MD5 的 Base64（与取地址时一致，上游据此校验分片内容）
+    #[serde(default)]
+    md5: String,
+}
+
+/// 校验分片 MD5 为 16 字节的 Base64，返回去空白后的原串
+fn validate_md5_base64(raw: &str, what: &str) -> Result<String, ApiError> {
+    let v = raw.trim();
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(v)
+        .map_err(|_| ApiError::invalid_input(format!("{what}必须为 Base64 编码的分片 MD5")))?;
+    if decoded.len() != 16 {
+        return Err(ApiError::invalid_input(format!(
+            "{what}长度不正确（应为 16 字节 MD5 的 Base64）"
+        )));
+    }
+    Ok(v.to_string())
+}
+
+fn upload_session_or_err(st: &AppState, id: &str) -> Result<UploadSession, ApiError> {
+    st.uploads.get(id).ok_or_else(|| {
+        ApiError::new(
+            StatusCode::NOT_FOUND,
+            "UPLOAD_SESSION_NOT_FOUND",
+            "上传会话不存在或已过期，请重新创建上传会话",
+        )
+    })
+}
+
+fn validate_part_number(session: &UploadSession, part: u32) -> Result<(), ApiError> {
+    if part == 0 || part > session.slice_count {
+        return Err(ApiError::invalid_input(format!(
+            "分片号超出范围（应为 1–{}）",
+            session.slice_count
+        )));
+    }
+    Ok(())
+}
+
+/// 第 `part` 个分片（1 起）的字节数：最后一个分片可能小于 slice_size
+fn expected_part_len(session: &UploadSession, part: u32) -> i64 {
+    if part < session.slice_count {
+        session.slice_size
+    } else {
+        session.file_size - session.slice_size * i64::from(session.slice_count - 1)
+    }
+}
+
+/// POST /api/upload/session/{id}/part-urls
+/// 返回分片的预签名直传地址与必需请求头（浏览器直传优先；失败时调用中转接口兜底）
+async fn upload_part_urls(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+    payload: Result<Json<PartSpecReq>, JsonRejection>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let Json(body) = payload
+        .map_err(|e| ApiError::invalid_input(format!("请求体格式错误：{}", e.body_text())))?;
+    let session = upload_session_or_err(&st, &id)?;
+    if body.parts.is_empty() {
+        return Err(ApiError::invalid_input("请指定要申请上传地址的分片"));
+    }
+    if body.parts.len() > MAX_PART_URLS_PER_REQ {
+        return Err(ApiError::invalid_input(format!(
+            "单次最多申请 {MAX_PART_URLS_PER_REQ} 个分片的上传地址"
+        )));
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut specs = Vec::with_capacity(body.parts.len());
+    for p in &body.parts {
+        validate_part_number(&session, p.part_number)?;
+        if !seen.insert(p.part_number) {
+            return Err(ApiError::invalid_input(format!(
+                "分片号 {} 重复",
+                p.part_number
+            )));
+        }
+        let md5 = validate_md5_base64(&p.md5_base64, "分片 MD5")?;
+        specs.push(UploadPartSpec {
+            part_number: p.part_number,
+            md5_base64: md5,
+        });
+    }
+    let mut urls = st
+        .active()
+        .upload_part_urls(session.scope, &session.upload_file_id, &specs)
+        .await?;
+    // 统一按分片号升序返回，前端可按下标直接对应分片
+    urls.sort_by_key(|p| p.part_number);
+    debug!(session_id = %session.id, count = urls.len(), "分片上传地址已返回");
+    Ok(Json(serde_json::json!({ "parts": urls })))
+}
+
+/// PUT /api/upload/session/{id}/part/{part}?md5=<base64>
+/// 后端中转上传分片：请求体为分片原始字节（浏览器直传被 CORS/禁止请求头拦截时兜底）
+async fn upload_part_proxy(
+    State(st): State<AppState>,
+    path: Result<Path<(String, u32)>, PathRejection>,
+    query: Result<Query<PartProxyQuery>, QueryRejection>,
+    body: Bytes,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let Path((id, part)) =
+        path.map_err(|e| ApiError::invalid_input(format!("路径参数格式错误：{}", e.body_text())))?;
+    let Query(q) = query
+        .map_err(|e| ApiError::invalid_input(format!("查询参数格式错误：{}", e.body_text())))?;
+    let session = upload_session_or_err(&st, &id)?;
+    validate_part_number(&session, part)?;
+    let md5 = validate_md5_base64(&q.md5, "分片 MD5")?;
+    let expected = expected_part_len(&session, part);
+    if body.len() as i64 != expected {
+        return Err(ApiError::invalid_input(format!(
+            "分片大小不符：第 {part} 个分片应为 {expected} 字节，实际 {} 字节",
+            body.len()
+        )));
+    }
+    st.active()
+        .upload_part_put(
+            session.scope,
+            &session.upload_file_id,
+            &UploadPartSpec {
+                part_number: part,
+                md5_base64: md5,
+            },
+            body,
+        )
+        .await?;
+    info!(session_id = %session.id, part, bytes = expected, "分片中转上传完成");
+    Ok(Json(serde_json::json!({
+        "ok": true, "part_number": part, "bytes": expected
+    })))
 }
 
 // ---------- 前端静态资源 ----------

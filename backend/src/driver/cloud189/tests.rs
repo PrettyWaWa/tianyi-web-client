@@ -703,3 +703,41 @@ fn normalize_create_date_converts_to_list_format() {
     );
     assert_eq!(normalize_create_date(""), "");
 }
+
+#[test]
+fn parse_part_headers_keeps_raw_values_and_equals_signs() {
+    let raw = "Content-Type=application/octet-stream&Authorization=AWS SZshenghuo:gH2IK1Q2pWyCjAf/vrqPsZlNKPo=&Content-MD5=7FtymuWjXC3hrrVg+KbT2g==&Date=Mon, 21 Dec 2026 12:57:30 GMT&x-amz-limit=rate=12800";
+    let h = parse_part_headers(raw);
+    // Base64 里的 + / = 不能被 URL 解码破坏
+    assert_eq!(h["Content-MD5"], "7FtymuWjXC3hrrVg+KbT2g==");
+    assert_eq!(h["Date"], "Mon, 21 Dec 2026 12:57:30 GMT");
+    assert_eq!(
+        h["Authorization"],
+        "AWS SZshenghuo:gH2IK1Q2pWyCjAf/vrqPsZlNKPo="
+    );
+    // 值里自带等号时只按首个 = 切分
+    assert_eq!(h["x-amz-limit"], "rate=12800");
+    assert_eq!(h.len(), 5);
+    assert!(parse_part_headers("").is_empty());
+}
+
+#[test]
+fn upload_urls_resp_parses_part_numbers_and_headers() {
+    let resp: UploadUrlsResp = serde_json::from_value(json!({
+        "code": "SUCCESS",
+        "uploadUrls": {
+            "partNumber_2": {"requestURL": "https://oss.example/2", "requestHeader": "Content-Type=application/octet-stream&Date=Mon, 21 Dec 2026 12:57:30 GMT"},
+            "partNumber_1": {"requestURL": "https://oss.example/1", "requestHeader": "Content-Type=application/octet-stream"}
+        }
+    }))
+    .unwrap();
+    assert_eq!(resp.code, "SUCCESS");
+    assert_eq!(resp.upload_urls.len(), 2);
+    assert_eq!(
+        resp.upload_urls["partNumber_1"].request_url,
+        "https://oss.example/1"
+    );
+    assert!(resp.upload_urls["partNumber_2"]
+        .request_header
+        .contains("Date="));
+}

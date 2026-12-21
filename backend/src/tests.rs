@@ -6,6 +6,7 @@ use crate::driver::mock::MockDriver;
 use crate::session::SessionStore;
 use axum::body::Body;
 use axum::http::{header, Method, Request, StatusCode};
+use base64::Engine as _;
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -557,6 +558,253 @@ async fn upload_session_rejects_invalid_input() {
         .as_str()
         .unwrap()
         .contains("目标目录不存在"));
+}
+
+// ---------- 上传分片地址与中转兜底（M2） ----------
+
+fn b64_md5(hex32: &str) -> String {
+    let bytes: Vec<u8> = (0..16)
+        .map(|i| u8::from_str_radix(&hex32[i * 2..i * 2 + 2], 16).unwrap())
+        .collect();
+    base64::engine::general_purpose::STANDARD.encode(bytes)
+}
+
+/// query 里的 Base64 需转义（+ / = 不能被表单式解码破坏）
+fn enc(s: &str) -> String {
+    s.replace('+', "%2B")
+        .replace('/', "%2F")
+        .replace('=', "%3D")
+}
+
+fn req_put(uri: &str, body: Vec<u8>) -> Request<Body> {
+    Request::builder()
+        .method(Method::PUT)
+        .uri(uri)
+        .body(Body::from(body))
+        .unwrap()
+}
+
+async fn new_upload_session(f: &Fixture, payload: Value) -> Value {
+    let (status, _, body) = send(
+        &f.app,
+        req_post_json("/api/upload/session", &payload.to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    body_json(&body)
+}
+
+#[tokio::test]
+async fn upload_part_urls_returns_direct_targets_and_validates() {
+    let f = Fixture::new("mock");
+    // 15 MiB → 2 片
+    let session = new_upload_session(
+        &f,
+        json!({
+            "parent_id": "-11", "file_name": "两片.bin", "file_size": 15 * 1024 * 1024i64,
+            "md5": "a".repeat(32), "slice_md5": "b".repeat(32)
+        }),
+    )
+    .await;
+    let sid = session["session_id"].as_str().unwrap().to_string();
+    let uri = format!("/api/upload/session/{sid}/part-urls");
+
+    let body = json!({"parts": [
+        {"part_number": 2, "md5_base64": b64_md5(&"2".repeat(32))},
+        {"part_number": 1, "md5_base64": b64_md5(&"1".repeat(32))}
+    ]});
+    let (status, _, resp) = send(&f.app, req_post_json(&uri, &body.to_string())).await;
+    assert_eq!(status, StatusCode::OK);
+    let v = body_json(&resp);
+    let parts = v["parts"].as_array().unwrap();
+    assert_eq!(parts.len(), 2);
+    // 返回按分片号升序
+    assert_eq!(parts[0]["part_number"], 1);
+    assert_eq!(parts[1]["part_number"], 2);
+    assert!(parts[0]["url"]
+        .as_str()
+        .unwrap()
+        .starts_with("https://mock-upload.local/personal/mock-upload-"));
+    assert!(parts[0]["url"].as_str().unwrap().ends_with("/part/1"));
+    assert_eq!(
+        parts[0]["headers"]["Content-Type"],
+        "application/octet-stream"
+    );
+
+    // 空列表 / 超出分片数 / 重复分片 / 非法 md5 / 超过单次上限
+    let bad_cases: Vec<(Value, u16, &str)> = vec![
+        (json!({"parts": []}), 400, "请指定"),
+        (
+            json!({"parts": [{"part_number": 3, "md5_base64": b64_md5(&"1".repeat(32))}]}),
+            400,
+            "超出范围",
+        ),
+        (
+            json!({"parts": [
+                {"part_number": 1, "md5_base64": b64_md5(&"1".repeat(32))},
+                {"part_number": 1, "md5_base64": b64_md5(&"1".repeat(32))}
+            ]}),
+            400,
+            "重复",
+        ),
+        (
+            json!({"parts": [{"part_number": 1, "md5_base64": "not-base64"}]}),
+            400,
+            "Base64",
+        ),
+        (
+            json!({"parts": [{"part_number": 1, "md5_base64": "AAAA"}]}),
+            400,
+            "16 字节",
+        ),
+    ];
+    for (payload, code, needle) in bad_cases {
+        let (status, _, resp) = send(&f.app, req_post_json(&uri, &payload.to_string())).await;
+        assert_eq!(status, StatusCode::from_u16(code).unwrap(), "{payload}");
+        assert!(body_json(&resp)["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains(needle));
+    }
+
+    // 单次最多 50 个分片地址（超出上限先于分片号校验被拒）
+    let many: Vec<Value> = (1..=51)
+        .map(|n| json!({"part_number": n, "md5_base64": b64_md5(&"1".repeat(32))}))
+        .collect();
+    let (status, _, resp) = send(
+        &f.app,
+        req_post_json(&uri, &json!({"parts": many}).to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body_json(&resp)["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("最多"));
+
+    // 不存在的会话 → 404
+    let (status, _, resp) = send(
+        &f.app,
+        req_post_json(
+            "/api/upload/session/no-such/part-urls",
+            &json!({"parts": [{"part_number": 1, "md5_base64": b64_md5(&"1".repeat(32))}]})
+                .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(error_code(&resp), "UPLOAD_SESSION_NOT_FOUND");
+}
+
+#[tokio::test]
+async fn upload_part_proxy_accepts_matching_chunk_and_validates() {
+    let f = Fixture::new("mock");
+    let session = new_upload_session(
+        &f,
+        json!({"parent_id": "-11", "file_name": "小.txt", "file_size": 100, "md5": "c".repeat(32)}),
+    )
+    .await;
+    let sid = session["session_id"].as_str().unwrap().to_string();
+    let b64 = b64_md5(&"c".repeat(32));
+
+    // 正确大小 → 中转成功
+    let uri = format!("/api/upload/session/{sid}/part/1?md5={}", enc(&b64));
+    let (status, _, resp) = send(&f.app, req_put(&uri, vec![7u8; 100])).await;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&resp));
+    let v = body_json(&resp);
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["part_number"], 1);
+    assert_eq!(v["bytes"], 100);
+
+    // 分片大小不符
+    let (status, _, resp) = send(&f.app, req_put(&uri, vec![7u8; 99])).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body_json(&resp)["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("应为 100 字节"));
+
+    // 缺少 / 非法 md5
+    let (status, _, _) = send(
+        &f.app,
+        req_put(&format!("/api/upload/session/{sid}/part/1"), vec![7u8; 100]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _, resp) = send(
+        &f.app,
+        req_put(
+            &format!("/api/upload/session/{sid}/part/1?md5=xyz"),
+            vec![7u8; 100],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body_json(&resp)["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("Base64"));
+
+    // 分片号越界 / 非数字 / 会话不存在
+    let (status, _, resp) = send(
+        &f.app,
+        req_put(
+            &format!("/api/upload/session/{sid}/part/2?md5={}", enc(&b64)),
+            vec![7u8; 100],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body_json(&resp)["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("超出范围"));
+    let (status, _, _) = send(
+        &f.app,
+        req_put(
+            &format!("/api/upload/session/{sid}/part/abc?md5={}", enc(&b64)),
+            vec![7u8; 100],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _, resp) = send(
+        &f.app,
+        req_put(
+            &format!("/api/upload/session/none/part/1?md5={}", enc(&b64)),
+            vec![7u8; 100],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(error_code(&resp), "UPLOAD_SESSION_NOT_FOUND");
+
+    // 多片会话的最后一个分片按实际剩余字节校验（15 MiB → 第 2 片 5 MiB）
+    let big = new_upload_session(
+        &f,
+        json!({
+            "parent_id": "-11", "file_name": "两片.bin", "file_size": 15 * 1024 * 1024i64,
+            "md5": "a".repeat(32), "slice_md5": "b".repeat(32)
+        }),
+    )
+    .await;
+    let big_id = big["session_id"].as_str().unwrap();
+    let (status, _, resp) = send(
+        &f.app,
+        req_put(
+            &format!(
+                "/api/upload/session/{big_id}/part/2?md5={}",
+                enc(&b64_md5(&"b".repeat(32)))
+            ),
+            vec![1u8; 10],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body_json(&resp)["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("应为 5242880 字节"));
 }
 
 // ---------- 未知路由与静态托管 ----------

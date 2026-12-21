@@ -96,6 +96,23 @@ pub struct UploadInit {
     pub file: Option<FileEntry>,
 }
 
+/// 单个分片的上传请求信息：分片号（从 1 开始）+ 分片字节 MD5 的 Base64
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UploadPartSpec {
+    pub part_number: u32,
+    /// 分片原始字节 MD5 的标准 Base64（16 字节，带 `=` 填充）
+    pub md5_base64: String,
+}
+
+/// 单个分片的预签名上传地址与必须原样携带的请求头
+#[derive(Debug, Clone, Serialize)]
+pub struct UploadPartUrl {
+    pub part_number: u32,
+    pub url: String,
+    /// 请求头名 → 值（有序 map，序列化为 JSON 对象）
+    pub headers: std::collections::BTreeMap<String, String>,
+}
+
 /// 移动到 / 复制到
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -266,6 +283,21 @@ pub trait FileDriver: Send + Sync {
     async fn capacity(&self) -> DriverResult<CapacityInfo>;
     /// 初始化上传会话（含秒传探测：命中时直接提交并返回文件）
     async fn upload_init(&self, req: &UploadInitRequest) -> DriverResult<UploadInit>;
+    /// 获取分片上传地址（上游预签名 URL + 必需请求头），供浏览器直传或后端中转使用
+    async fn upload_part_urls(
+        &self,
+        scope: FileScope,
+        upload_file_id: &str,
+        parts: &[UploadPartSpec],
+    ) -> DriverResult<Vec<UploadPartUrl>>;
+    /// 后端中转上传单个分片：取地址后把 data 原样 PUT 给上游（浏览器直传失败时的兜底）
+    async fn upload_part_put(
+        &self,
+        scope: FileScope,
+        upload_file_id: &str,
+        part: &UploadPartSpec,
+        data: bytes::Bytes,
+    ) -> DriverResult<()>;
 }
 
 /// 认证抽象：登录流程与文件能力解耦，仅真实网盘驱动需要实现

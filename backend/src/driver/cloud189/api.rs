@@ -10,17 +10,18 @@
 //! 存储融合只合并容量统计，不合并文件目录，因此两者始终分别访问。
 use super::super::{
     CapacityInfo, CapacityScope, DriverError, DriverResult, FileDriver, FileEntry, FileOpItem,
-    FileScope, TransferAction, UploadInit, UploadInitRequest,
+    FileScope, TransferAction, UploadInit, UploadInitRequest, UploadPartSpec, UploadPartUrl,
 };
 use super::types::{
     BatchTaskResp, BatchTaskStateResp, CapacityInfoResp, CloudCapacityInfo, DownloadUrlResp,
     FamilyFileListAo, FamilyInfoItem, FamilyListFilesResp, FamilyListResp, FileListAo,
-    FolderOpResp, ListFilesResp, SessionResp, UploadCommitResp, UploadInitResp,
+    FolderOpResp, ListFilesResp, SessionResp, UploadCommitResp, UploadInitResp, UploadUrlsResp,
 };
 use super::util::{self, client_suffix, http_date, sign_get, sign_post, sign_request_with_params};
 use super::{parse_json, Cloud189Driver, API_URL, APP_ID, UPLOAD_URL, WEB_URL};
 use crate::session::CloudSession;
 use async_trait::async_trait;
+use bytes::Bytes;
 use serde::de::DeserializeOwned;
 use std::collections::HashMap;
 use std::time::Duration;
@@ -196,6 +197,26 @@ impl UploadResult for UploadCommitResp {
     fn code_msg(&self) -> (&str, &str) {
         (&self.code, &self.msg)
     }
+}
+
+impl UploadResult for UploadUrlsResp {
+    fn code_msg(&self) -> (&str, &str) {
+        (&self.code, &self.msg)
+    }
+}
+
+/// 从上游 XML 错误体取简单标签内容（如 `<Code>AccessDenied</Code>`）
+fn xml_tag(text: &str, tag: &str) -> String {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let Some(start) = text.find(&open) else {
+        return String::new();
+    };
+    let rest = &text[start + open.len()..];
+    let Some(end) = rest.find(&close) else {
+        return String::new();
+    };
+    rest[..end].trim().to_string()
 }
 
 /// 上传提交响应里的 `createDate`（形如 `Dec 21, 2026, 8:57:32 PM`）转成列表用的
@@ -521,6 +542,108 @@ impl Cloud189Driver {
             upload_file_id,
             file: Some(file),
         })
+    }
+
+    /// 获取分片上传地址：getMultiUploadUrls（uploadFileId + partInfo=`n-base64(md5),...`）
+    ///
+    /// 返回的地址为上游预签名 URL，附带必须原样携带的请求头（含浏览器无法设置的 `Date`，
+    /// 因此浏览器直传通常会失败，需要回退到 `upload_part_put_impl` 由后端中转）。
+    async fn upload_part_urls_impl(
+        &self,
+        scope: FileScope,
+        upload_file_id: &str,
+        parts: &[UploadPartSpec],
+    ) -> DriverResult<Vec<UploadPartUrl>> {
+        let (prefix, family_id) = self.upload_scope(scope).await?;
+        let part_info = parts
+            .iter()
+            .map(|p| format!("{}-{}", p.part_number, p.md5_base64))
+            .collect::<Vec<_>>()
+            .join(",");
+        let mut params = vec![
+            ("uploadFileId".to_string(), upload_file_id.to_string()),
+            ("partInfo".to_string(), part_info),
+        ];
+        if let Some(fam) = &family_id {
+            params.push(("familyId".into(), fam.clone()));
+        }
+        let resp: UploadUrlsResp = self
+            .upload_get(scope, &format!("{prefix}/getMultiUploadUrls"), params)
+            .await?;
+        let mut out = Vec::with_capacity(parts.len());
+        for p in parts {
+            let key = format!("partNumber_{}", p.part_number);
+            let Some(item) = resp.upload_urls.get(&key) else {
+                warn!(%scope, part = p.part_number, "上游未返回该分片的上传地址");
+                return Err(DriverError::Upstream(format!(
+                    "获取第 {} 个分片的上传地址失败",
+                    p.part_number
+                )));
+            };
+            if item.request_url.is_empty() {
+                warn!(%scope, part = p.part_number, "上游返回的分片上传地址为空");
+                return Err(DriverError::Upstream(format!(
+                    "第 {} 个分片的上传地址为空",
+                    p.part_number
+                )));
+            }
+            out.push(UploadPartUrl {
+                part_number: p.part_number,
+                url: item.request_url.clone(),
+                headers: util::parse_part_headers(&item.request_header),
+            });
+        }
+        out.sort_by_key(|p| p.part_number);
+        debug!(%scope, count = out.len(), "分片上传地址获取完成");
+        Ok(out)
+    }
+
+    /// 后端中转上传单个分片：取预签名地址后把数据原样 PUT 给上游。
+    /// 浏览器无法设置 `Date` 等禁止请求头，直传失败时由这里兜底。
+    async fn upload_part_put_impl(
+        &self,
+        scope: FileScope,
+        upload_file_id: &str,
+        part: &UploadPartSpec,
+        data: Bytes,
+    ) -> DriverResult<()> {
+        let urls = self
+            .upload_part_urls_impl(scope, upload_file_id, std::slice::from_ref(part))
+            .await?;
+        let target = urls
+            .into_iter()
+            .next()
+            .ok_or_else(|| DriverError::Upstream("未取到分片上传地址".into()))?;
+        // 预签名地址的签名已包含全部必需请求头，这里原样携带（不加 clientSuffix 等额外参数）
+        let mut req = self.client.put(&target.url).body(data);
+        for (k, v) in &target.headers {
+            req = req.header(k.as_str(), v.as_str());
+        }
+        let res = req.send().await?;
+        let status = res.status();
+        let text = res.text().await?;
+        if !status.is_success() {
+            warn!(
+                %scope,
+                part = part.part_number,
+                status = status.as_u16(),
+                "分片上传被上游拒绝"
+            );
+            let code = xml_tag(&text, "Code");
+            let msg = xml_tag(&text, "Message");
+            let detail = match (code.is_empty(), msg.is_empty()) {
+                (false, false) => format!("{code}：{msg}"),
+                (false, true) => code,
+                (true, false) => msg,
+                (true, true) => format!("HTTP {}", status.as_u16()),
+            };
+            return Err(DriverError::Upstream(format!(
+                "上传第 {} 个分片失败：{detail}",
+                part.part_number
+            )));
+        }
+        debug!(%scope, part = part.part_number, status = status.as_u16(), "分片中转上传成功");
+        Ok(())
     }
 
     /// 提交上传：commitMultiUploadFile → 新文件条目（时间格式统一为列表口径）
@@ -1001,6 +1124,29 @@ impl FileDriver for Cloud189Driver {
     /// 初始化上传会话（含秒传探测）
     async fn upload_init(&self, req: &UploadInitRequest) -> DriverResult<UploadInit> {
         self.upload_init_impl(req).await
+    }
+
+    /// 获取分片上传地址
+    async fn upload_part_urls(
+        &self,
+        scope: FileScope,
+        upload_file_id: &str,
+        parts: &[UploadPartSpec],
+    ) -> DriverResult<Vec<UploadPartUrl>> {
+        self.upload_part_urls_impl(scope, upload_file_id, parts)
+            .await
+    }
+
+    /// 后端中转上传单个分片
+    async fn upload_part_put(
+        &self,
+        scope: FileScope,
+        upload_file_id: &str,
+        part: &UploadPartSpec,
+        data: Bytes,
+    ) -> DriverResult<()> {
+        self.upload_part_put_impl(scope, upload_file_id, part, data)
+            .await
     }
 
     /// 容量统计：GET /portal/getUserSizeInfo.action

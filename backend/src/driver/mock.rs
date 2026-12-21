@@ -1,9 +1,9 @@
 use super::{
     CapacityInfo, CapacityScope, DriverError, DriverResult, FileDriver, FileEntry, FileOpItem,
-    FileScope, TransferAction, UploadInit, UploadInitRequest,
+    FileScope, TransferAction, UploadInit, UploadInitRequest, UploadPartSpec, UploadPartUrl,
 };
 use async_trait::async_trait;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Mutex;
 
@@ -500,6 +500,50 @@ impl FileDriver for MockDriver {
             upload_file_id: format!("mock-upload-{}", self.new_id()),
             file: None,
         })
+    }
+
+    async fn upload_part_urls(
+        &self,
+        scope: FileScope,
+        upload_file_id: &str,
+        parts: &[UploadPartSpec],
+    ) -> DriverResult<Vec<UploadPartUrl>> {
+        let host = match scope {
+            FileScope::Personal => "personal",
+            FileScope::Family => "family",
+        };
+        Ok(parts
+            .iter()
+            .map(|p| {
+                let mut headers = BTreeMap::new();
+                headers.insert(
+                    "Content-Type".to_string(),
+                    "application/octet-stream".to_string(),
+                );
+                UploadPartUrl {
+                    part_number: p.part_number,
+                    url: format!(
+                        "https://mock-upload.local/{host}/{upload_file_id}/part/{}",
+                        p.part_number
+                    ),
+                    headers,
+                }
+            })
+            .collect())
+    }
+
+    async fn upload_part_put(
+        &self,
+        _scope: FileScope,
+        _upload_file_id: &str,
+        _part: &UploadPartSpec,
+        data: bytes::Bytes,
+    ) -> DriverResult<()> {
+        if data.is_empty() {
+            return Err(DriverError::InvalidInput("分片内容为空".into()));
+        }
+        // Mock 不保存分片数据；分片内容与提交在后续 commit 阶段统一结算
+        Ok(())
     }
 
     async fn capacity(&self) -> DriverResult<CapacityInfo> {

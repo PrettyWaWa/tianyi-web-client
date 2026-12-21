@@ -359,6 +359,26 @@ pub(super) struct UploadInitData {
     pub file_data_exists: i64,
 }
 
+/// getMultiUploadUrls 响应：`{"code":"SUCCESS","uploadUrls":{"partNumber_1":{...}}}`
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct UploadUrlsResp {
+    #[serde(default, deserialize_with = "de_string")]
+    pub code: String,
+    #[serde(default, deserialize_with = "de_string")]
+    pub msg: String,
+    #[serde(default, rename = "uploadUrls", deserialize_with = "de_null_default")]
+    pub upload_urls: std::collections::BTreeMap<String, UploadUrlItem>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct UploadUrlItem {
+    #[serde(default, rename = "requestURL", deserialize_with = "de_string")]
+    pub request_url: String,
+    /// 明文 `k=v&k=v` 形式的必需请求头（见 util::parse_part_headers）
+    #[serde(default, rename = "requestHeader", deserialize_with = "de_string")]
+    pub request_header: String,
+}
+
 /// commitMultiUploadFile 响应：`{"code":"SUCCESS","file":{...}}`
 #[derive(Debug, Default, Deserialize)]
 pub(super) struct UploadCommitResp {

@@ -12,6 +12,7 @@ use reqwest::Client;
 use rsa::pkcs8::DecodePublicKey;
 use rsa::{Pkcs1v15Encrypt, RsaPublicKey};
 use sha1::Sha1;
+use std::collections::BTreeMap;
 
 pub(super) fn build_client(redirect_policy: Option<Policy>) -> Client {
     let mut builder = Client::builder()
@@ -145,6 +146,28 @@ pub(super) fn aes_ecb_pkcs7_hex(data: &str, key: &str) -> DriverResult<String> {
         out.extend_from_slice(&block);
     }
     Ok(hex::encode_upper(out))
+}
+
+/// 解析分片上传地址返回的 `requestHeader`（形如
+/// `Content-Type=application/octet-stream&Authorization=AWS key:sig&Content-MD5=xx==&Date=...&x-amz-limit=rate=12800`）。
+///
+/// 上游返回的是明文而不是 URL 编码：值里可能含 `+`、`/`、`=`（Base64）与空格（Date），
+/// 所以不能做 URL 解码（否则 `+` 会变成空格导致 Content-MD5 校验失败），只按 `&` 分段、首个 `=` 切分。
+pub(super) fn parse_part_headers(raw: &str) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for pair in raw.split('&') {
+        let pair = pair.trim();
+        if pair.is_empty() {
+            continue;
+        }
+        if let Some((k, v)) = pair.split_once('=') {
+            let k = k.trim();
+            if !k.is_empty() {
+                out.insert(k.to_string(), v.trim().to_string());
+            }
+        }
+    }
+    out
 }
 
 /// 从 HTML/文本中提取 `name = "value"` 形式的登录参数

@@ -94,5 +94,30 @@ export const api = {
         slice_md5: sliceMd5,
         overwrite
       })
-    })
+    }),
+  // 申请分片上传地址：parts: [{ part_number, md5_base64 }]（md5_base64 为分片原始字节 MD5 的 Base64）
+  // 返回 { parts: [{ part_number, url, headers }] }，按分片号升序；url 为上游预签名直传地址，
+  // headers 需原样携带（其中 Date 为浏览器禁止设置的头，直传失败时由 uploadPartProxy 兜底）
+  uploadPartUrls: (sessionId, parts) =>
+    req(`/api/upload/session/${encodeURIComponent(sessionId)}/part-urls`, {
+      method: 'POST',
+      body: JSON.stringify({ parts })
+    }),
+  // 后端中转上传单个分片（直传兜底）：blob 为分片原始字节；md5Base64 与申请地址时一致
+  uploadPartProxy: async (sessionId, partNumber, md5Base64, blob) => {
+    const res = await fetch(
+      `${BASE}/api/upload/session/${encodeURIComponent(sessionId)}/part/${partNumber}?md5=${encodeURIComponent(md5Base64)}`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: blob
+      }
+    )
+    const body = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      const err = body?.error
+      throw new ApiError(err?.code || `HTTP_${res.status}`, err?.message || `请求失败 ${res.status}`, res.status)
+    }
+    return body
+  }
 }

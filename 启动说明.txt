@@ -22,6 +22,7 @@
   /api/files?scope=personal|family&parent_id=... 分域列目录（scope 缺省 personal；个人云根 parent_id=-11，家庭云根为空串；文件 ID 统一为字符串，家庭云走独立会话 familySessionKey/Secret 签名）；/api/files/download/{scope}/{id} 获取对应域的下载直链。存储融合只合并容量，不合并文件目录，个人云与家庭云文件各自独立。
   文件操作接口（均支持 scope=personal|family，缺省 personal）：POST /api/files/mkdir {parent_id,name}；POST /api/files/rename {id,is_dir,name}；POST /api/files/delete {items:[{id,name,is_dir}]}；POST /api/files/transfer {action:"move"|"copy", items:[...], target_id}。删除为移入回收站；移动/复制为异步批量任务，后端轮询至完成（目标重名返回 400「目标位置存在同名文件，请先重命名或删除」）。
   上传会话接口（M2）：POST /api/upload/session {scope?, parent_id, file_name, file_size, md5, slice_md5?, overwrite?}。md5 为整个文件 32 位十六进制 MD5；先由后端按天翼规则计算 slice_size（10 MiB 起，超 9.99 GiB 用 20 MiB，超大文件放大到 ≥50 MiB）与 slice_count 返回，文件超过单个分片时须提供 slice_md5（各分片 MD5 以换行连接的 MD5）。返回 {status:"uploading"|"done", session_id?, upload_file_id?, slice_size, slice_count, expires_in?, file?}：status=done 表示秒传命中、文件已直接创建（file 为新条目，无 session_id）；uploading 表示已建上游上传会话，后续凭 session_id 取分片地址/提交（会话内存保存 2 小时）。上游上传走 upload.cloud.189.cn，参数需 AES-128-ECB 加密进 params 并通过 checkTransSecond 探测秒传。
+  分片上传接口（M2）：POST /api/upload/session/{id}/part-urls {parts:[{part_number, md5_base64}]}（单次最多 50 片，part_number 1 起，md5_base64 为分片字节 MD5 的 16 字节 Base64）→ {parts:[{part_number, url, headers}]}，url 为上游预签名地址（个人云 cloudcube / 家庭云 ctyunxs OSS），headers 须原样携带。PUT /api/upload/session/{id}/part/{part}?md5=<base64>，请求体为分片原始字节（大小必须等于该片应有字节数，上限 256 MiB），由后端取地址后中转 PUT 给上游。注意：预签名头里的 Date 属浏览器禁止脚本设置的请求头，浏览器直传上游会被拒（实测 fetch 抛 TypeError），前端 src/utils/upload.js 的 putPart 直传失败会自动回退后端中转（实际主通道）。
   未登录时前端停留在登录界面；后端文件接口返回 401，不再回退内置 Mock 数据（仅显式配置 driver=mock 时用于测试/调试）。
   日志：默认 info，可用 RUST_LOG 调整（如 RUST_LOG=debug 查看每次请求与扫码轮询细节）；不记录密码、验证码、token、Cookie、直链等敏感内容。
 
@@ -39,7 +40,7 @@
 
 五、当前进度
   M1 已完成：扫码 + 密码登录、目录浏览、直链下载（驱动已按 OpenList 189pc 校准）、容量统计（个人云+家庭云合计）、家庭云文件独立浏览与直链（存储融合仅合并容量，不合并文件目录）、常用文件操作（新建文件夹 / 重命名 / 移动 / 复制 / 删除，个人云与家庭云均支持）
-  M2 进行中：已落地上传会话接口 POST /api/upload/session（initMultiUpload + checkTransSecond 秒传探测，命中直接提交；个人云/家庭云均支持）；待做：分片地址与直传/中转、提交接口、上传页队列驱动（MD5 计算与进度）
+  M2 进行中：已完成上传会话接口 POST /api/upload/session（initMultiUpload + checkTransSecond 秒传探测，命中直接提交；个人云/家庭云均支持）、分片地址接口与后端中转上传（/part-urls、PUT /part/{n}；前端 utils/upload.js 直传优先、失败自动回退中转）；待做：提交上传接口（commitMultiUploadFile）、上传页队列（MD5 计算、并发与进度）
   M3 进行中：已落地前端插件化外壳（注册表 + 插件中心 + 内置容量插件，支持事务化启停）；后续扩展清单/沙箱/外部 Host API
 
 六、常见问题
@@ -49,7 +50,7 @@
     types.rs 强类型响应 / util.rs 签名与参数工具 / auth.rs 登录流程 / api.rs 文件接口
 
 七、测试与检查
-  cd backend && cargo test          # 68 项：驱动单测 + 配置单测 + 路由集成测试（不触网、不读写真实 data/）
+  cd backend && cargo test          # 72 项：驱动单测 + 配置单测 + 路由集成测试（不触网、不读写真实 data/）
   cd backend && cargo fmt --all -- --check
   cd backend && cargo clippy --all-targets --locked -- -D warnings
   cd frontend && npm run build
