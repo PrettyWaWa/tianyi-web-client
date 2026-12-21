@@ -39,6 +39,21 @@
 
         <button
           type="button"
+          class="crumb-action upload-btn ghost"
+          :disabled="loading"
+          title="上传文件到当前目录"
+          aria-label="上传文件"
+          @click="pickUploadFiles"
+        >
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 16V4m0 0 4 4m-4-4-4 4M4 20h16" />
+          </svg>
+          <span class="up-text">上传</span>
+        </button>
+        <input ref="uploadInputRef" type="file" multiple hidden @change="onUploadPick" />
+
+        <button
+          type="button"
           class="crumb-action new-folder ghost"
           :disabled="loading"
           title="新建文件夹"
@@ -294,6 +309,19 @@
         </div>
       </div>
     </Teleport>
+
+    <!-- 拖拽上传遮罩：在文件页拖入文件时显示，松开即上传到当前目录 -->
+    <Teleport to="body">
+      <div v-if="dragOver" class="drop-overlay" aria-hidden="true">
+        <div class="drop-card">
+          <span class="drop-ic">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0 4 4m-4-4-4 4M4 20h16" /></svg>
+          </span>
+          <p class="drop-title">松开以上传</p>
+          <p class="drop-sub">上传到 {{ dropTargetLabel }}</p>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -304,7 +332,7 @@ import { formatBytes } from '../utils/format'
 import { fileActions, openDrawer, closeDrawer } from '../plugins/registry'
 import { toast as pushToast } from '../store/toast'
 import { refreshCapacity } from '../store/capacity'
-import { uploadStore } from '../store/upload'
+import { uploadStore, addUploadFiles } from '../store/upload'
 import { clearEscFallback, pushEsc, setHeaderSub, setEscFallback } from '../store/shell'
 import MoreMenu from '../components/MoreMenu.vue'
 
@@ -343,6 +371,66 @@ const browseCrumbs = ref([])
 const browseEntries = ref([])
 const browseLoading = ref(false)
 let browseSeq = 0
+
+// ---- 上传：工具条选择文件 + 拖拽到页面任意位置上传到当前目录 ----
+const uploadInputRef = ref(null)
+const dragOver = ref(false)
+let dragDepth = 0
+let dragIgnore = false
+const dropTargetLabel = computed(() => crumbs.value.map((c) => c.name).join(' / '))
+const uploadTarget = () => ({ scope: scope.value, parentId: parentId.value })
+
+function pickUploadFiles() {
+  uploadInputRef.value?.click()
+}
+function onUploadPick(e) {
+  addUploadFiles(e.target.files, uploadTarget())
+  e.target.value = ''
+}
+
+function hasFileDrag(e) {
+  const types = e.dataTransfer?.types
+  return !!types && Array.from(types).includes('Files')
+}
+function onWindowDragEnter(e) {
+  if (!hasFileDrag(e) || dialog.value) return
+  dragDepth += 1
+  if (!dragIgnore) dragOver.value = true
+}
+function onWindowDragOver(e) {
+  if (!hasFileDrag(e) || dialog.value) return
+  e.preventDefault()
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
+}
+function onWindowDragLeave(e) {
+  if (!hasFileDrag(e)) return
+  dragDepth = Math.max(0, dragDepth - 1)
+  if (dragDepth === 0) {
+    dragOver.value = false
+    dragIgnore = false
+  }
+}
+function onWindowDrop(e) {
+  if (!hasFileDrag(e)) return
+  e.preventDefault()
+  dragDepth = 0
+  const ignored = dragIgnore
+  dragOver.value = false
+  dragIgnore = false
+  if (dialog.value || ignored) return
+  const files = [...(e.dataTransfer?.files || [])]
+  if (!files.length) {
+    if (e.dataTransfer?.items?.length) pushToast('暂不支持拖拽文件夹，请拖入文件', 'warn')
+    return
+  }
+  addUploadFiles(files, uploadTarget())
+}
+function onDragKey(e) {
+  if (e.key === 'Escape' && dragOver.value) {
+    dragOver.value = false
+    dragIgnore = true
+  }
+}
 
 const parentId = computed(() => crumbs.value[crumbs.value.length - 1].id)
 const selectedEntry = computed(() => entries.value.find(e => e.id === selected.value) || null)
@@ -501,7 +589,14 @@ async function reload() {
   }
 }
 
-onMounted(reload)
+onMounted(() => {
+  reload()
+  window.addEventListener('dragenter', onWindowDragEnter)
+  window.addEventListener('dragover', onWindowDragOver)
+  window.addEventListener('dragleave', onWindowDragLeave)
+  window.addEventListener('drop', onWindowDrop)
+  window.addEventListener('keydown', onDragKey)
+})
 
 // 上传完成时静默刷新当前目录（不打断选中/滚动）；上传目标固定为个人云根目录
 let pendingSoftReload = false
@@ -524,16 +619,20 @@ async function softReload() {
     // 静默失败：保留现有列表，用户手动刷新/切换目录时再取
   }
 }
+function completionInCurrentDir() {
+  const dir = uploadStore.completedDir
+  return !!dir && dir.scope === scope.value && dir.parentId === parentId.value
+}
 watch(
   () => uploadStore.completedSeq,
   () => {
-    if (scope.value === 'personal' && parentId.value === '-11') softReload()
+    if (completionInCurrentDir()) softReload()
   }
 )
 watch(loading, (v) => {
   if (!v && pendingSoftReload) {
     pendingSoftReload = false
-    if (scope.value === 'personal' && parentId.value === '-11') softReload()
+    if (completionInCurrentDir()) softReload()
   }
 })
 
@@ -545,6 +644,11 @@ onBeforeUnmount(() => {
   if (offDialogEsc) { offDialogEsc(); offDialogEsc = null }
   setHeaderSub('')
   clearEscFallback(clearSelection)
+  window.removeEventListener('dragenter', onWindowDragEnter)
+  window.removeEventListener('dragover', onWindowDragOver)
+  window.removeEventListener('dragleave', onWindowDragLeave)
+  window.removeEventListener('drop', onWindowDrop)
+  window.removeEventListener('keydown', onDragKey)
 })
 
 function open(f) {
@@ -933,7 +1037,8 @@ watch(selectedEntry, (entry) => {
 }
 .crumb-refresh:hover { background: rgba(255, 255, 255, 0.55); }
 .crumb-refresh .icon { width: 15px; height: 15px; }
-.new-folder {
+.new-folder,
+.upload-btn {
   height: 28px;
   padding: 0 8px;
   gap: 4px;
@@ -944,8 +1049,58 @@ watch(selectedEntry, (entry) => {
   font-size: 12px;
   color: var(--ink-2);
 }
-.new-folder:hover { background: rgba(255, 255, 255, 0.55); color: var(--ink); }
-.new-folder .icon { width: 15px; height: 15px; }
+.new-folder:hover,
+.upload-btn:hover { background: rgba(255, 255, 255, 0.55); color: var(--ink); }
+.new-folder .icon,
+.upload-btn .icon { width: 15px; height: 15px; }
+
+/* 拖拽上传遮罩（Teleport 到 body） */
+.drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 8;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(235, 243, 255, 0.72);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  pointer-events: none;
+}
+.drop-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: min(420px, 86vw);
+  padding: 34px 48px 32px;
+  border-radius: 22px;
+  border: 1.5px dashed rgba(11, 99, 246, 0.5);
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 24px 60px rgba(24, 44, 84, 0.18);
+  text-align: center;
+  animation: drop-pop 180ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+.drop-ic {
+  width: 52px;
+  height: 52px;
+  border-radius: 16px;
+  display: grid;
+  place-items: center;
+  margin-bottom: 6px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.drop-ic svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.drop-title { font-size: 16px; font-weight: 620; color: var(--ink); }
+.drop-sub { font-size: 12.5px; color: var(--ink-2); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@keyframes drop-pop {
+  from { opacity: 0; transform: scale(0.97); }
+  to { opacity: 1; transform: scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .drop-card { animation: none; }
+}
 
 /* ≥769 选中条：L3（白底 + 微阴影），通栏 40px */
 .sel-bar {
@@ -1309,8 +1464,8 @@ button.danger-solid:disabled { opacity: 0.55; }
   /* 窄屏：范围切换独占一行，面包屑整行可用，避免 390px 横向溢出 */
   .file-bar { flex-wrap: wrap; row-gap: 8px; }
   .crumbs-row { flex: 1 1 100%; }
-  .nf-text { display: none; }
-  .new-folder { width: 28px; padding: 0; justify-content: center; }
+  .nf-text, .up-text { display: none; }
+  .new-folder, .upload-btn { width: 28px; padding: 0; justify-content: center; }
   .modal-backdrop { padding: 12px; align-items: flex-end; }
   .modal { width: 100%; max-height: 82vh; }
 }
@@ -1328,7 +1483,7 @@ button.danger-solid:disabled { opacity: 0.55; }
 
 @media (pointer: coarse) {
   .crumb-refresh { width: 44px; height: 44px; }
-  .new-folder { width: 44px; height: 44px; padding: 0; justify-content: center; }
+  .new-folder, .upload-btn { width: 44px; height: 44px; padding: 0; justify-content: center; }
   .crumb { padding: 6px 6px; }
   .row { height: 48px; }
   .scope-switch { height: 36px; }

@@ -105,6 +105,7 @@
     </aside>
   </div>
 
+  <UploadTray />
   <AppToast />
 </template>
 
@@ -114,10 +115,10 @@ import { api } from './api'
 import FilesView from './views/FilesView.vue'
 import LoginView from './views/LoginView.vue'
 import SettingsView from './views/SettingsView.vue'
-import UploadView from './views/UploadView.vue'
 import PluginCenterView from './views/PluginCenterView.vue'
 import AppSidebar from './components/AppSidebar.vue'
 import AppToast from './components/AppToast.vue'
+import UploadTray from './components/UploadTray.vue'
 import CapacityPill from './components/CapacityPill.vue'
 import {
   installBuiltinPlugins,
@@ -138,11 +139,10 @@ installBuiltinPlugins()
 
 const CORE_COMPONENTS = {
   files: markRaw(FilesView),
-  upload: markRaw(UploadView),
   settings: markRaw(SettingsView),
   plugins: markRaw(PluginCenterView)
 }
-const CORE_TITLES = { files: '文件', upload: '上传', settings: '设置', plugins: '插件中心' }
+const CORE_TITLES = { files: '文件', settings: '设置', plugins: '插件中心' }
 
 const collapsed = ref(true)
 const mobileNav = ref(false)
@@ -288,10 +288,15 @@ function onKeydown(e) {
   runEscFallback()
 }
 
-watch(view, (v) => {
-  setHeaderSub('')
-  if (location.hash.slice(1) !== v) history.replaceState(null, '', `#${v}`)
-})
+watch(
+  view,
+  (v) => {
+    setHeaderSub('')
+    if (location.hash.slice(1) !== v) history.replaceState(null, '', `#${v}`)
+  },
+  // 首屏同样规范化 hash：无效 hash（如已移除的 #upload）或空 hash 一律回落 #files
+  { immediate: true }
+)
 
 // 插件视图被停用 / 视图 key 失效 → 回文件页
 watch(validKeys, (keys) => {
@@ -331,11 +336,22 @@ watch(activePanel, (panel) => {
   if (!panel && drawerState.open) drawerState.open = false
 })
 
+// 阻止浏览器在任意位置默认打开被拖入的文件（由文件页自行处理上传）
+function hasFileDrag(e) {
+  const types = e.dataTransfer?.types
+  return !!types && Array.from(types).includes('Files')
+}
+function blockFileDrop(e) {
+  if (hasFileDrag(e)) e.preventDefault()
+}
+
 onMounted(() => {
   syncViewport()
   window.addEventListener('resize', syncViewport)
   window.addEventListener('hashchange', onHashChange)
   window.addEventListener('keydown', onKeydown)
+  window.addEventListener('dragover', blockFileDrop)
+  window.addEventListener('drop', blockFileDrop)
   loadAuth()
 })
 
@@ -343,6 +359,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', syncViewport)
   window.removeEventListener('hashchange', onHashChange)
   window.removeEventListener('keydown', onKeydown)
+  window.removeEventListener('dragover', blockFileDrop)
+  window.removeEventListener('drop', blockFileDrop)
 })
 </script>
 

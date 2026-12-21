@@ -18,7 +18,9 @@ export const uploadStore = reactive({
   /** @type {Array<object>} */
   tasks: [],
   /** 每完成一个文件自增，文件页监听后刷新列表 */
-  completedSeq: 0
+  completedSeq: 0,
+  /** 最近一次完成文件所在目录 { scope, parentId }，用于文件页只刷新对应目录 */
+  completedDir: null
 })
 
 /** 活动状态集合（用于 UI 判断与引擎） */
@@ -314,6 +316,7 @@ function finishTask(task, rt, file, { rapid }) {
   task.resultName = renamed ? finalName : ''
   task.error = ''
   task.finishedAt = Date.now()
+  uploadStore.completedDir = { scope: task.scope, parentId: task.parentId }
   uploadStore.completedSeq += 1
   refreshCapacity().catch(() => {})
   if (rapid) {
