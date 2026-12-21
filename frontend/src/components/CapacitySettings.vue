@@ -12,15 +12,6 @@
       <span class="label">可用</span>
       <span class="value">{{ formatBytes(free) }}</span>
     </div>
-    <!-- 明细域（合计 = 个人云 + 家庭云）；字段缺失时不渲染 -->
-    <div v-if="personal" class="row">
-      <span class="label">个人云</span>
-      <span class="value">{{ bucketUsage(personal) }}</span>
-    </div>
-    <div v-if="family" class="row">
-      <span class="label">家庭云</span>
-      <span class="value">{{ bucketUsage(family) }}</span>
-    </div>
     <div class="row">
       <span class="label">更新时间</span>
       <span class="val-wrap">
@@ -49,16 +40,13 @@
 <script setup>
 import { computed, onMounted } from 'vue'
 import { capacityStore, ensureCapacity, refreshCapacity } from '../store/capacity'
-import { bucketUsage, formatBytes, formatDateTime } from '../utils/format'
+import { formatBytes, formatDateTime } from '../utils/format'
 
 const status = computed(() => capacityStore.status)
 const loading = computed(() => status.value === 'loading')
 const total = computed(() => (capacityStore.data ? capacityStore.data.total : null))
 const used = computed(() => (capacityStore.data ? capacityStore.data.used : null))
 const free = computed(() => (capacityStore.data ? capacityStore.data.free : null))
-// 明细域：后端合计 = personal + family；family 未开通时字段省略
-const personal = computed(() => capacityStore.data?.personal || null)
-const family = computed(() => capacityStore.data?.family || null)
 const updatedText = computed(() => formatDateTime(capacityStore.data?.updated_at))
 
 function refresh() {
