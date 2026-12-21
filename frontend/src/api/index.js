@@ -1,0 +1,50 @@
+const BASE = import.meta.env.VITE_API_BASE || ''
+
+export class ApiError extends Error {
+  constructor(code, message, status) {
+    super(message)
+    this.name = 'ApiError'
+    this.code = code
+    this.status = status
+  }
+}
+
+async function req(path, opts = {}) {
+  const res = await fetch(BASE + path, {
+    headers: { 'Content-Type': 'application/json' },
+    ...opts
+  })
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}))
+    const err = body?.error
+    if (err && typeof err === 'object') {
+      throw new ApiError(err.code || `HTTP_${res.status}`, err.message || `请求失败 ${res.status}`, res.status)
+    }
+    throw new ApiError(`HTTP_${res.status}`, typeof err === 'string' && err ? err : `请求失败 ${res.status}`, res.status)
+  }
+  return res.json()
+}
+
+export const api = {
+  authStatus: () => req('/api/auth/status'),
+  qrGenerate: () => req('/api/auth/qr/generate', { method: 'POST' }),
+  qrPoll: (loginId) => req(`/api/auth/qr/poll/${encodeURIComponent(loginId)}`),
+  // 第一步：账号密码初始化登录
+  passwordLogin: (username, password) => req('/api/auth/password', {
+    method: 'POST',
+    body: JSON.stringify({ username, password })
+  }),
+  // 第二步：提交图形验证码（绑定 login_id）
+  submitCaptcha: (loginId, validateCode) => req('/api/auth/password/captcha', {
+    method: 'POST',
+    body: JSON.stringify({ login_id: loginId, validate_code: validateCode })
+  }),
+  // 第二步：提交短信二次校验码（绑定 login_id）
+  smsSubmit: (loginId, code) => req('/api/auth/sms', {
+    method: 'POST',
+    body: JSON.stringify({ login_id: loginId, code })
+  }),
+  logout: () => req('/api/auth/logout', { method: 'POST' }),
+  listFiles: (parentId) => req(`/api/files?parent_id=${parentId}`),
+  downloadUrl: (id) => req(`/api/files/download/${id}`)
+}

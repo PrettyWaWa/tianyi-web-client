@@ -1,0 +1,76 @@
+/* 全局样式：全视口透明布局 + 超透明玻璃效果（对齐 EasyFile 风格） */
+:root {
+  --glass-bg: rgba(255, 255, 255, 0.10);
+  --glass-bg-strong: rgba(255, 255, 255, 0.16);
+  --glass-border: rgba(255, 255, 255, 0.22);
+  --glass-radius: 18px;
+  --fg: rgba(255, 255, 255, 0.92);
+  --fg-dim: rgba(255, 255, 255, 0.55);
+  --accent: #4ea1ff;
+  --accent-soft: rgba(78, 161, 255, 0.28);
+  --danger: #ff6a6a;
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+html, body, #app {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+body {
+  font-family: -apple-system, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: var(--fg);
+  /* 全局壁纸：背景全局可见，内容层保持超透明 */
+  background:
+    linear-gradient(135deg, rgba(10, 18, 40, 0.35), rgba(6, 10, 24, 0.55)),
+    radial-gradient(1200px 800px at 15% 20%, #2b4a8a 0%, transparent 55%),
+    radial-gradient(1000px 700px at 85% 75%, #6a3a8a 0%, transparent 55%),
+    linear-gradient(160deg, #0a1228 0%, #1a1030 100%);
+  background-attachment: fixed;
+}
+
+.glass {
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--glass-radius);
+  backdrop-filter: blur(28px) saturate(1.4);
+  -webkit-backdrop-filter: blur(28px) saturate(1.4);
+}
+
+button {
+  font-family: inherit;
+  color: var(--fg);
+  background: var(--glass-bg-strong);
+  border: 1px solid var(--glass-border);
+  border-radius: 10px;
+  padding: 7px 14px;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background 0.15s;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+button:hover { background: var(--accent-soft); }
+button.primary { background: var(--accent-soft); border-color: rgba(78,161,255,0.5); }
+button:disabled { opacity: 0.45; cursor: default; }
+
+input, textarea {
+  font-family: inherit;
+  color: var(--fg);
+  background: rgba(255,255,255,0.08);
+  border: 1px solid var(--glass-border);
+  border-radius: 10px;
+  padding: 8px 12px;
+  font-size: 13px;
+  outline: none;
+}
+input:focus { border-color: var(--accent); }
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.18); border-radius: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+
+svg.icon { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }

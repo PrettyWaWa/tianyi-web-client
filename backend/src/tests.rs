@@ -1,0 +1,317 @@
+//! 路由集成测试：用 mock 驱动 + 临时会话目录构造 Router，经 tower oneshot 走完整 HTTP 链路
+use super::*;
+use crate::config::AppConfig;
+use crate::driver::cloud189::Cloud189Driver;
+use crate::driver::mock::MockDriver;
+use crate::session::SessionStore;
+use axum::body::Body;
+use axum::http::{header, Method, Request, StatusCode};
+use http_body_util::BodyExt;
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
+use tower::ServiceExt;
+
+struct Fixture {
+    app: Router,
+    dir: PathBuf,
+}
+
+impl Fixture {
+    /// driver 固定为 mock，避免测试触网；认证路由仍用真实 Cloud189Driver 验证流程缺失等本地校验
+    fn new(driver: &str) -> Self {
+        Self::new_on(driver, 8090)
+    }
+
+    /// 指定配置端口的测试夹具，用于验证后端地址来自配置而非前端硬编码
+    fn new_on(driver: &str, port: u16) -> Self {
+        let dir = std::env::temp_dir().join(format!("tianyi-api-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let session_path = dir.join("session.json");
+        let device_path = dir.join("device.json");
+        let store = Arc::new(RwLock::new(SessionStore::new(
+            session_path.to_str().unwrap(),
+        )));
+        let c189 = Arc::new(Cloud189Driver::with_device_path(
+            store.clone(),
+            device_path.to_str().unwrap(),
+        ));
+        let state = AppState {
+            cfg: Arc::new(AppConfig {
+                port,
+                driver: driver.into(),
+                ..AppConfig::default()
+            }),
+            store,
+            mock: Arc::new(MockDriver),
+            c189: c189.clone(),
+            auth: c189,
+        };
+        Self {
+            app: build_app(state),
+            dir,
+        }
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+async fn send(app: &Router, req: Request<Body>) -> (StatusCode, header::HeaderMap, Vec<u8>) {
+    let res = app.clone().oneshot(req).await.expect("路由调用失败");
+    let status = res.status();
+    let headers = res.headers().clone();
+    let body = res
+        .into_body()
+        .collect()
+        .await
+        .expect("读取响应体失败")
+        .to_bytes()
+        .to_vec();
+    (status, headers, body)
+}
+
+fn req_get(uri: &str) -> Request<Body> {
+    Request::builder().uri(uri).body(Body::empty()).unwrap()
+}
+
+fn req_post_json(uri: &str, body: &str) -> Request<Body> {
+    Request::builder()
+        .method(Method::POST)
+        .uri(uri)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_owned()))
+        .unwrap()
+}
+
+fn body_json(body: &[u8]) -> Value {
+    serde_json::from_slice(body)
+        .unwrap_or_else(|e| panic!("响应不是 JSON: {e}; body={}", String::from_utf8_lossy(body)))
+}
+
+fn error_code(body: &[u8]) -> String {
+    body_json(body)["error"]["code"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
+}
+
+// ---------- 文件接口 ----------
+
+#[tokio::test]
+async fn list_files_returns_mock_tree() {
+    let f = Fixture::new("mock");
+
+    let (status, headers, body) = send(&f.app, req_get("/api/files")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers[header::CONTENT_TYPE]
+        .to_str()
+        .unwrap()
+        .starts_with("application/json"));
+    let v = body_json(&body);
+    let arr = v.as_array().unwrap();
+    assert_eq!(arr.len(), 8);
+    assert!(arr[..4].iter().all(|e| e["is_dir"] == true));
+    assert!(arr[4..].iter().all(|e| e["is_dir"] == false));
+    assert!(arr.iter().all(|e| e["parent_id"] == -11));
+
+    let (status, _, body) = send(&f.app, req_get("/api/files?parent_id=101")).await;
+    assert_eq!(status, StatusCode::OK);
+    let v = body_json(&body);
+    let arr = v.as_array().unwrap();
+    assert_eq!(arr.len(), 3);
+    assert!(arr
+        .iter()
+        .all(|e| e["parent_id"] == 101 && e["is_dir"] == false));
+    assert_eq!(arr[0]["ext"], "jpg");
+
+    let (status, _, body) = send(&f.app, req_get("/api/files?parent_id=999")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body_json(&body), json!([]));
+}
+
+#[tokio::test]
+async fn invalid_query_and_path_params_return_json_errors() {
+    let f = Fixture::new("mock");
+
+    let (status, _, body) = send(&f.app, req_get("/api/files?parent_id=oops")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(error_code(&body), "INVALID_INPUT");
+
+    let (status, _, body) = send(&f.app, req_get("/api/files/download/not-a-number")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(error_code(&body), "INVALID_INPUT");
+    assert!(body_json(&body)["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("路径参数"));
+}
+
+#[tokio::test]
+async fn download_url_returns_mock_link() {
+    let f = Fixture::new("mock");
+    let (status, _, body) = send(&f.app, req_get("/api/files/download/201")).await;
+    assert_eq!(status, StatusCode::OK);
+    let v = body_json(&body);
+    assert!(v["url"].as_str().unwrap().contains("/file/201"));
+}
+
+// ---------- 认证接口 ----------
+
+#[tokio::test]
+async fn auth_status_before_login_uses_mock() {
+    let f = Fixture::new("mock");
+    let (status, _, body) = send(&f.app, req_get("/api/auth/status")).await;
+    assert_eq!(status, StatusCode::OK);
+    let v = body_json(&body);
+    assert_eq!(v["logged_in"], false);
+    assert_eq!(v["driver"], "mock");
+    assert!(v["message"].as_str().unwrap().contains("Mock"));
+    assert_eq!(v["driver_name"], "Mock 示例驱动");
+    assert_eq!(v["driver_transport"], "内置示例数据（无需登录）");
+    assert_eq!(v["login_storage"], "无需登录态（不落盘）");
+    assert_eq!(v["backend_url"], "http://127.0.0.1:8090");
+}
+
+#[tokio::test]
+async fn auth_status_cloud189_reports_driver_metadata_and_configured_port() {
+    let f = Fixture::new_on("cloud189", 9123);
+    let (status, _, body) = send(&f.app, req_get("/api/auth/status")).await;
+    assert_eq!(status, StatusCode::OK);
+    let v = body_json(&body);
+    assert_eq!(v["logged_in"], false);
+    assert_eq!(v["driver"], "cloud189");
+    assert_eq!(v["driver_name"], "天翼云盘 189CloudPC");
+    assert_eq!(v["driver_transport"], "189CloudPC（sessionKey 签名）");
+    assert_eq!(v["login_storage"], "data/session.json（本机）");
+    assert_eq!(v["backend_url"], "http://127.0.0.1:9123");
+    assert!(v["message"].as_str().unwrap().contains("未登录"));
+}
+
+#[tokio::test]
+async fn password_login_validates_input_without_network() {
+    let f = Fixture::new("mock");
+    let (status, _, body) = send(
+        &f.app,
+        req_post_json("/api/auth/password", r#"{"username":"","password":""}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(error_code(&body), "INVALID_INPUT");
+    assert!(body_json(&body)["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("不能为空"));
+}
+
+#[tokio::test]
+async fn malformed_json_returns_json_error() {
+    let f = Fixture::new("mock");
+
+    let (status, _, body) = send(&f.app, req_post_json("/api/auth/password", "{bad")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(error_code(&body), "INVALID_INPUT");
+
+    let (status, _, body) = send(&f.app, req_post_json("/api/auth/sms", "")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(error_code(&body), "INVALID_INPUT");
+}
+
+#[tokio::test]
+async fn unknown_login_flow_returns_409() {
+    let f = Fixture::new("mock");
+
+    let (status, _, body) = send(&f.app, req_get("/api/auth/qr/poll/not-exist")).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(error_code(&body), "LOGIN_FLOW_MISSING");
+
+    let (status, _, body) = send(
+        &f.app,
+        req_post_json("/api/auth/sms", r#"{"login_id":"nope","code":"123456"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(error_code(&body), "LOGIN_FLOW_MISSING");
+
+    let (status, _, body) = send(
+        &f.app,
+        req_post_json(
+            "/api/auth/password/captcha",
+            r#"{"login_id":"nope","validate_code":"1234"}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(error_code(&body), "LOGIN_FLOW_MISSING");
+}
+
+#[tokio::test]
+async fn sms_missing_login_id_is_invalid_input() {
+    let f = Fixture::new("mock");
+    let (status, _, body) = send(
+        &f.app,
+        req_post_json("/api/auth/sms", r#"{"login_id":"","code":"123456"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(error_code(&body), "INVALID_INPUT");
+}
+
+#[tokio::test]
+async fn logout_succeeds_without_session() {
+    let f = Fixture::new("mock");
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/auth/logout")
+        .body(Body::empty())
+        .unwrap();
+    let (status, _, body) = send(&f.app, req).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body_json(&body), json!({ "ok": true }));
+}
+
+// ---------- 占位接口、未知路由与静态托管 ----------
+
+#[tokio::test]
+async fn upload_placeholder_unknown_api_and_wrong_method() {
+    let f = Fixture::new("mock");
+
+    let (status, _, body) = send(&f.app, req_post_json("/api/upload/session", "")).await;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(error_code(&body), "NOT_IMPLEMENTED");
+
+    let (status, _, body) = send(&f.app, req_get("/api/not-exist")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(error_code(&body), "NOT_FOUND");
+
+    let (status, _, _) = send(&f.app, req_get("/api/auth/logout")).await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+}
+
+#[tokio::test]
+async fn static_assets_and_spa_fallback() {
+    let f = Fixture::new("mock");
+
+    // 带扩展名的缺失资源必须 404，不能回退成 index.html
+    let (status, _, _) = send(&f.app, req_get("/assets/not-found-xyz.js")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let built = FrontendAssets::get("index.html").is_some();
+    for uri in ["/", "/files/123"] {
+        let (status, headers, body) = send(&f.app, req_get(uri)).await;
+        if built {
+            assert_eq!(status, StatusCode::OK, "{uri} 应返回首页");
+            assert!(headers[header::CONTENT_TYPE]
+                .to_str()
+                .unwrap()
+                .starts_with("text/html"));
+            assert!(!body.is_empty());
+        } else {
+            // 未执行 frontend build 时无产物可托管
+            assert_eq!(status, StatusCode::NOT_FOUND);
+        }
+    }
+}

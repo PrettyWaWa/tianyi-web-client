@@ -1,0 +1,131 @@
+pub mod cloud189;
+pub mod mock;
+
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+use std::fmt;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileEntry {
+    pub id: i64,
+    pub parent_id: i64,
+    pub name: String,
+    pub is_dir: bool,
+    pub size: i64,
+    pub modified: String,
+    pub ext: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct QrLogin {
+    /// 展示给前端的二维码内容（通常是登录页 URL，前端转成二维码图）
+    pub qr_url: String,
+    /// 本次登录流程标识，后续轮询/提交验证码都带上它
+    pub login_id: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct QrPoll {
+    /// waiting / scanned / confirmed / expired / failed
+    pub state: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AuthStatus {
+    pub logged_in: bool,
+    pub driver: String,
+    pub message: String,
+}
+
+/// 密码/短信登录的分步结果：ok / need_captcha / need_sms / failed
+#[derive(Debug, Clone, Serialize)]
+pub struct LoginStep {
+    pub state: String,
+    pub message: String,
+    pub mobile: String,
+    pub captcha_image: String,
+    /// 需要继续提交验证码/短信码时返回；完成或失败后为空
+    pub login_id: String,
+}
+
+/// 驱动层错误：由路由层统一映射为带 code 的 HTTP 响应
+#[derive(Debug, Clone)]
+pub enum DriverError {
+    /// 401：尚未登录
+    AuthRequired,
+    /// 401：会话失效且刷新失败，需要重新登录
+    SessionExpired(String),
+    /// 400：入参缺失或非法
+    InvalidInput(String),
+    /// 400：登录失败（账号密码错误、验证码错误等）
+    LoginFailed(String),
+    /// 409：登录流程不存在或已过期
+    LoginFlowMissing(String),
+    /// 502：上游返回异常或响应无法解析
+    Upstream(String),
+    /// 504：上游请求超时
+    Timeout(String),
+    /// 500：本地内部错误
+    Internal(String),
+}
+
+impl fmt::Display for DriverError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            DriverError::AuthRequired => write!(f, "未登录或登录已过期，请先在设置页完成登录"),
+            DriverError::SessionExpired(m)
+            | DriverError::InvalidInput(m)
+            | DriverError::LoginFailed(m)
+            | DriverError::LoginFlowMissing(m)
+            | DriverError::Upstream(m)
+            | DriverError::Timeout(m)
+            | DriverError::Internal(m) => write!(f, "{m}"),
+        }
+    }
+}
+
+impl std::error::Error for DriverError {}
+
+impl From<reqwest::Error> for DriverError {
+    fn from(e: reqwest::Error) -> Self {
+        if e.is_timeout() {
+            DriverError::Timeout("上游请求超时，请稍后重试".into())
+        } else if e.is_connect() {
+            DriverError::Upstream("无法连接天翼云盘服务，请检查网络".into())
+        } else if e.is_decode() {
+            DriverError::Upstream(format!("上游响应解析失败: {e}"))
+        } else {
+            DriverError::Upstream(format!("上游请求失败: {e}"))
+        }
+    }
+}
+
+impl From<serde_json::Error> for DriverError {
+    fn from(e: serde_json::Error) -> Self {
+        DriverError::Upstream(format!("上游响应解析失败: {e}"))
+    }
+}
+
+pub type DriverResult<T> = Result<T, DriverError>;
+
+/// 文件操作抽象：换一个网盘只需实现这个 trait
+#[async_trait]
+pub trait FileDriver: Send + Sync {
+    async fn list(&self, parent_id: i64) -> DriverResult<Vec<FileEntry>>;
+    async fn download_url(&self, file_id: i64) -> DriverResult<String>;
+}
+
+/// 认证抽象：登录流程与文件能力解耦，仅真实网盘驱动需要实现
+#[async_trait]
+pub trait AuthProvider: Send + Sync {
+    async fn auth_status(&self) -> AuthStatus;
+    async fn qr_generate(&self) -> DriverResult<QrLogin>;
+    async fn qr_poll(&self, login_id: &str) -> DriverResult<QrPoll>;
+    /// 第一步：账号密码初始化登录（可能直接成功，也可能要求图形验证码/短信码）
+    async fn password_login(&self, username: &str, password: &str) -> DriverResult<LoginStep>;
+    /// 提交图形验证码（绑定 login_id）
+    async fn submit_captcha(&self, login_id: &str, validate_code: &str) -> DriverResult<LoginStep>;
+    /// 提交短信二次校验码（绑定 login_id）
+    async fn sms_submit(&self, login_id: &str, code: &str) -> DriverResult<LoginStep>;
+}

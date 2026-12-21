@@ -1,0 +1,257 @@
+//! 上游接口响应（强类型）与登录流程状态
+use serde::{Deserialize, Deserializer};
+use std::collections::HashMap;
+use std::time::Instant;
+
+// ---- 宽松反序列化：天翼接口部分字段可能是数字或字符串 ----
+
+fn default_neg_one() -> i64 {
+    -1
+}
+
+fn default_qr_status() -> i64 {
+    -999
+}
+
+fn de_i64<'de, D>(d: D) -> Result<i64, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(match v {
+        serde_json::Value::Number(n) => n
+            .as_i64()
+            .or_else(|| n.as_f64().map(|f| f as i64))
+            .unwrap_or(0),
+        serde_json::Value::String(s) => s.trim().parse().unwrap_or(0),
+        _ => 0,
+    })
+}
+
+fn de_string<'de, D>(d: D) -> Result<String, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(match v {
+        serde_json::Value::String(s) => s,
+        serde_json::Value::Number(n) => n.to_string(),
+        serde_json::Value::Bool(b) => b.to_string(),
+        _ => String::new(),
+    })
+}
+
+/// 字段为 null / 缺失时使用默认值，而不是报错
+fn de_null_default<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
+}
+
+fn de_opt_i64<'de, D>(d: D) -> Result<Option<i64>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(v.as_i64()
+        .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())))
+}
+
+// ---- 登录相关响应 ----
+
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct AppConfResp {
+    #[serde(default, deserialize_with = "de_string")]
+    pub msg: String,
+    #[serde(default, deserialize_with = "de_null_default")]
+    pub data: AppConfData,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct AppConfData {
+    #[serde(default, rename = "paramId", deserialize_with = "de_string")]
+    pub param_id: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct EncryptConfResp {
+    #[serde(default, deserialize_with = "de_null_default")]
+    pub data: EncryptConfData,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct EncryptConfData {
+    #[serde(default, rename = "pubKey", deserialize_with = "de_string")]
+    pub pub_key: String,
+    #[serde(default, deserialize_with = "de_string")]
+    pub pre: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct QrUuidResp {
+    #[serde(default, deserialize_with = "de_string")]
+    pub uuid: String,
+    #[serde(
+        default,
+        rename = "encryuuid",
+        alias = "encryUuid",
+        deserialize_with = "de_string"
+    )]
+    pub encry_uuid: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct QrStateResp {
+    #[serde(default = "default_qr_status", deserialize_with = "de_i64")]
+    pub status: i64,
+    #[serde(default, deserialize_with = "de_string")]
+    pub msg: String,
+    #[serde(default, rename = "redirectUrl", deserialize_with = "de_string")]
+    pub redirect_url: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct SessionResp {
+    #[serde(default = "default_neg_one", deserialize_with = "de_i64")]
+    pub res_code: i64,
+    #[serde(default, rename = "res_message", deserialize_with = "de_string")]
+    pub res_message: String,
+    #[serde(default, rename = "loginName", deserialize_with = "de_string")]
+    pub login_name: String,
+    #[serde(default, rename = "sessionKey", deserialize_with = "de_string")]
+    pub session_key: String,
+    #[serde(default, rename = "sessionSecret", deserialize_with = "de_string")]
+    pub session_secret: String,
+    #[serde(default, rename = "familySessionKey", deserialize_with = "de_string")]
+    pub family_session_key: String,
+    #[serde(
+        default,
+        rename = "familySessionSecret",
+        deserialize_with = "de_string"
+    )]
+    pub family_session_secret: String,
+    #[serde(default, rename = "accessToken", deserialize_with = "de_string")]
+    pub access_token: String,
+    #[serde(default, rename = "refreshToken", deserialize_with = "de_string")]
+    pub refresh_token: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct LoginSubmitResp {
+    #[serde(default = "default_neg_one", deserialize_with = "de_i64")]
+    pub result: i64,
+    #[serde(default, rename = "toUrl", deserialize_with = "de_string")]
+    pub to_url: String,
+    #[serde(default, deserialize_with = "de_string")]
+    pub msg: String,
+    #[serde(default, deserialize_with = "de_string")]
+    pub mobile: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct SmsSendResp {
+    #[serde(default = "default_neg_one", deserialize_with = "de_i64")]
+    pub result: i64,
+    #[serde(default, deserialize_with = "de_string")]
+    pub msg: String,
+}
+
+// ---- 文件相关响应 ----
+
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct ListFilesResp {
+    #[serde(default, rename = "fileListAO", deserialize_with = "de_null_default")]
+    pub file_list_ao: FileListAo,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct FileListAo {
+    #[serde(default, rename = "folderList", deserialize_with = "de_null_default")]
+    pub folder_list: Vec<FolderItem>,
+    #[serde(default, rename = "fileList", deserialize_with = "de_null_default")]
+    pub file_list: Vec<FileItem>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct FolderItem {
+    #[serde(default, deserialize_with = "de_opt_i64")]
+    pub id: Option<i64>,
+    #[serde(default, deserialize_with = "de_string")]
+    pub name: String,
+    #[serde(default, rename = "lastOpTime", deserialize_with = "de_string")]
+    pub last_op_time: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct FileItem {
+    #[serde(default, deserialize_with = "de_opt_i64")]
+    pub id: Option<i64>,
+    #[serde(default, deserialize_with = "de_string")]
+    pub name: String,
+    #[serde(default, deserialize_with = "de_i64")]
+    pub size: i64,
+    #[serde(default, rename = "lastOpTime", deserialize_with = "de_string")]
+    pub last_op_time: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(super) struct DownloadUrlResp {
+    #[serde(default, rename = "fileDownloadUrl", deserialize_with = "de_string")]
+    pub file_download_url: String,
+}
+
+// ---- 登录流程状态（按 login_id 隔离，带 TTL）----
+
+#[derive(Clone)]
+pub(super) struct QrParams {
+    pub uuid: String,
+    pub encry_uuid: String,
+    pub lt: String,
+    pub req_id: String,
+    pub param_id: String,
+    pub referer: String,
+}
+
+/// 密码登录过程参数（跨验证码/短信步骤保留）
+#[derive(Clone)]
+pub(super) struct PasswordLoginCtx {
+    pub lt: String,
+    pub req_id: String,
+    pub param_id: String,
+    pub referer: String,
+    pub pre: String,
+    pub pub_key_pem: String,
+    pub rsa_username: String,
+    pub rsa_password: String,
+    pub captcha_token: String,
+    pub mobile: String,
+}
+
+pub(super) struct QrEntry {
+    pub params: QrParams,
+    pub created_at: Instant,
+}
+
+pub(super) struct PwdEntry {
+    pub ctx: PasswordLoginCtx,
+    pub created_at: Instant,
+}
+
+/// 按 login_id 隔离的登录流程表（带 TTL，避免多标签页互相覆盖）
+#[derive(Default)]
+pub(super) struct LoginFlows {
+    pub qr: HashMap<String, QrEntry>,
+    pub pwd: HashMap<String, PwdEntry>,
+}
+
+impl LoginFlows {
+    pub fn prune(&mut self) {
+        let now = Instant::now();
+        self.qr
+            .retain(|_, e| now.duration_since(e.created_at) < super::FLOW_TTL);
+        self.pwd
+            .retain(|_, e| now.duration_since(e.created_at) < super::FLOW_TTL);
+    }
+}

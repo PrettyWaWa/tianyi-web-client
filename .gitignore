@@ -1,0 +1,26 @@
+# 本机敏感数据：云盘会话 / 设备指纹 / 配置（保留目录占位）
+backend/data/*
+!backend/data/.gitkeep
+
+# Rust 构建产物与依赖锁（Cargo.lock 需提交）
+backend/target/
+**/*.rs.bk
+
+# 前端依赖与构建产物（package-lock.json 需提交）
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# 环境变量与日志
+.env
+.env.*
+*.log
+
+# 工作区内部记忆/工具数据（不进入远程仓库）
+.workbuddy/
+
+# 编辑器与系统文件
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

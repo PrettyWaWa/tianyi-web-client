@@ -1,0 +1,54 @@
+天翼云盘网页客户端 —— MYPC 迁移说明
+========================================
+
+一、环境要求（与 EasyFile 开发环境一致）
+  1. Rust（rustup，1.70+）
+  2. Node.js 18+（npm 或 pnpm 均可）
+
+二、启动
+  方式 A：双击 start-dev.bat（自动开两个窗口：后端 cargo run + 前端 vite）
+  方式 B：手动
+     cd backend  &&  cargo run          # 后端 http://localhost:8090
+     cd frontend &&  npm install && npm run dev   # 前端 http://localhost:5173
+  方式 C：发布模式（单二进制，后端内嵌前端产物，无需 Vite）
+     cd frontend && npm install && npm run build
+     cd ../backend && cargo build --release
+     运行 backend/target/release/tianyi-web-client.exe 后访问 http://localhost:8090
+  后端仅监听 127.0.0.1（本机回环），不向局域网暴露；开发与发布模式皆可。
+  敏感数据文件已由仓库根 .gitignore 排除；Cargo.lock 与 package-lock.json 需随仓库提交。
+  API 错误统一返回 {"error":{"code":"...","message":"..."}}，前端按 code 区分处理。
+  /api/auth/status 同时下发驱动名称/接入方式/登录存储/后端地址，设置页直接渲染，不在前端硬编码。
+  日志：默认 info，可用 RUST_LOG 调整（如 RUST_LOG=debug 查看每次请求与扫码轮询细节）；不记录密码、验证码、token、Cookie、直链等敏感内容。
+
+三、登录云盘
+  打开 http://localhost:5173 -> 左侧侧栏"设置"
+  - 推荐填天翼云盘账号密码登录（触发风控时按页面提示输验证码/短信码）
+  - App 扫码登录为备选
+  登录成功后"文件"页即显示真实云盘目录，选中文件可获取 CDN 直链。
+
+四、数据文件（都在 backend/data/ 下，属于本机隐私，不要提交仓库）
+  config.json   配置：version（当前为 1，旧文件缺省按 1 兼容）/ port / driver（默认 auto：登录后自动切 cloud189 驱动；文件不存在时自动创建，JSON 损坏、version 不受支持或取值非法会报错退出且不覆盖原文件）
+  session.json  云盘会话（sessionKey/token），已含敏感凭据
+  device.json   设备指纹 + DEVICEID（复用可减少短信二次校验）
+
+五、当前进度
+  M1 已完成：扫码 + 密码登录、目录浏览、直链下载（驱动已按 OpenList 189pc 校准）
+  M2 待开发：浏览器直传上传（createUploadFile 分片直传 + MD5 秒传 + CORS 双通道）
+  M3 待开发：插件系统（清单/沙箱/Host API + 内置插件）
+
+六、常见问题
+  - cargo run 报 TLS 错误：已启用系统证书库（rustls-tls-native-roots），一般不会出现
+  - 登录提示"设备二次校验"：输入短信码即可，成功后 DEVICEID 落盘，下次免校验
+  - 上游接口字段变更：驱动已拆为 backend/src/driver/cloud189/ 目录
+    types.rs 强类型响应 / util.rs 签名与参数工具 / auth.rs 登录流程 / api.rs 文件接口
+
+七、测试与检查
+  cd backend && cargo test          # 42 项：驱动单测 + 配置单测 + 路由集成测试（不触网、不读写真实 data/）
+  cd backend && cargo fmt --all -- --check
+  cd backend && cargo clippy --all-targets --locked -- -D warnings
+  cd frontend && npm run build
+
+八、CI（.github/workflows/ci.yml，GitHub Actions）
+  frontend：Node 22，npm ci + npm run build，上传 frontend/dist
+  backend（ubuntu-latest + windows-latest，依赖 frontend）：
+    下载 dist → cargo fmt --check → cargo clippy -D warnings → cargo test → cargo build --release（均 --locked）

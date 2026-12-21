@@ -1,0 +1,359 @@
+//! 驱动层单元测试：纯函数、强类型响应解析、分页累积器、登录状态机前置校验（不触网）
+use super::api::ListAccumulator;
+use super::types::*;
+use super::util::*;
+use super::Cloud189Driver;
+use crate::driver::{AuthProvider, DriverError};
+use crate::session::SessionStore;
+use serde_json::json;
+use std::sync::{Arc, RwLock};
+
+fn test_driver() -> Cloud189Driver {
+    let dir = std::env::temp_dir().join(format!("tianyi-ut-{}", uuid::Uuid::new_v4()));
+    let session = dir.join("session.json");
+    let device = dir.join("device.json");
+    let store = Arc::new(RwLock::new(SessionStore::new(session.to_str().unwrap())));
+    Cloud189Driver::with_device_path(store, device.to_str().unwrap())
+}
+
+// ---------- 签名与 URL 工具 ----------
+
+#[test]
+fn hmac_matches_rfc2202_vector() {
+    // RFC 2202 test case 2
+    assert_eq!(
+        hmac_sha1_hex_upper("Jefe", "what do ya want for nothing?"),
+        "EFFCDF6AE5EB2FA2D27416D5F184DF9C259A7C79"
+    );
+    assert_eq!(
+        hmac_sha1_hex_upper("key", "The quick brown fox jumps over the lazy dog"),
+        "DE7C9B85B8B78AA6BC8A7A36F70A90701C9DB4D9"
+    );
+}
+
+#[test]
+fn url_path_of_extracts_path_only() {
+    assert_eq!(
+        url_path_of("https://api.cloud.189.cn/listFiles.action?pageNum=1#top"),
+        "/listFiles.action"
+    );
+    assert_eq!(url_path_of("http://example.com/a/b/c?x=1"), "/a/b/c");
+    assert_eq!(url_path_of("https://example.com"), "/");
+    assert_eq!(url_path_of("https://example.com?x=1"), "/");
+}
+
+#[test]
+fn sign_get_uses_fixed_format_and_path() {
+    let sig = sign_get(
+        "sk-001",
+        "secret-key",
+        "https://api.cloud.189.cn/listFiles.action?pageNum=1",
+        "Mon, 21 Dec 2026 00:00:00 GMT",
+    );
+    // 对应签名串：SessionKey=sk-001&Operate=GET&RequestURI=/listFiles.action&Date=Mon, 21 Dec 2026 00:00:00 GMT
+    assert_eq!(sig, "36D7631B9C26CCD1A45AB0D82192940C1D149C1B");
+}
+
+#[test]
+fn extract_param_finds_quoted_assignments() {
+    let body = r#"var lt = "abc123"; var reqId = "r-1"; var encryptUrl = "https://e/x";"#;
+    assert_eq!(extract_param(body, "lt").as_deref(), Some("abc123"));
+    assert_eq!(extract_param(body, "reqId").as_deref(), Some("r-1"));
+    assert_eq!(
+        extract_param(body, "encryptUrl").as_deref(),
+        Some("https://e/x")
+    );
+    assert_eq!(extract_param(body, "missing"), None);
+    assert_eq!(extract_param("lt = \"unterminated", "lt"), None);
+}
+
+#[test]
+fn normalize_download_url_handles_entities_and_scheme() {
+    assert_eq!(
+        normalize_download_url("http://cdn.example.com/a?x=1&amp;y=2"),
+        "https://cdn.example.com/a?x=1&y=2"
+    );
+    assert_eq!(
+        normalize_download_url("https://cdn.example.com/a?x=1&amp;y=2"),
+        "https://cdn.example.com/a?x=1&y=2"
+    );
+    assert_eq!(
+        normalize_download_url("https://cdn.example.com/plain"),
+        "https://cdn.example.com/plain"
+    );
+}
+
+#[test]
+fn extension_of_handles_missing_and_uppercase_ext() {
+    assert_eq!(extension_of("photo.JPG"), "jpg");
+    assert_eq!(extension_of("archive.tar.gz"), "gz");
+    assert_eq!(extension_of("README"), "");
+    assert_eq!(extension_of("项目需求说明书 v3.1.pdf"), "pdf");
+    assert_eq!(extension_of(".gitignore"), "gitignore");
+}
+
+#[test]
+fn parse_headers_skips_invalid_entries() {
+    let map = parse_headers(vec![
+        ("X-Good".into(), "ok".into()),
+        ("Bad\nName".into(), "x".into()),
+        ("X-Bad-Value".into(), "line\r\nbreak".into()),
+    ]);
+    assert_eq!(map.get("x-good").and_then(|v| v.to_str().ok()), Some("ok"));
+    assert_eq!(map.len(), 1);
+}
+
+#[test]
+fn client_suffix_contains_expected_fields() {
+    let s = client_suffix();
+    let names: Vec<&str> = s.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(names, vec!["clientType", "version", "channelId", "rand"]);
+    assert_eq!(s[0].1, "TELEPC");
+    assert_eq!(s[2].1, "web_cloud.189.cn");
+    assert!(s[3].1.contains('_'));
+}
+
+// ---------- 强类型响应解析 ----------
+
+#[test]
+fn list_response_tolerates_string_number_and_missing_ids() {
+    let raw = json!({
+        "fileListAO": {
+            "folderList": [
+                {"id": "101", "name": "照片", "lastOpTime": "2026-12-18 09:20"},
+                {"id": 102, "name": "视频", "lastOpTime": 20261215},
+                {"name": "无 id 目录"}
+            ],
+            "fileList": [
+                {"id": 201, "name": "a.PDF", "size": "2048", "lastOpTime": "2026-12-19 10:00"},
+                {"id": "202", "name": "README"}
+            ]
+        }
+    });
+    let resp: ListFilesResp = serde_json::from_value(raw).unwrap();
+    let ao = resp.file_list_ao;
+    assert_eq!(ao.folder_list.len(), 3);
+    assert_eq!(ao.folder_list[0].id, Some(101));
+    assert_eq!(ao.folder_list[1].last_op_time, "20261215");
+    assert_eq!(ao.folder_list[2].id, None);
+
+    assert_eq!(ao.file_list[0].id, Some(201));
+    assert_eq!(ao.file_list[0].size, 2048);
+    assert_eq!(ao.file_list[1].id, Some(202));
+    assert_eq!(ao.file_list[1].size, 0);
+    assert_eq!(ao.file_list[1].last_op_time, "");
+}
+
+#[test]
+fn list_response_defaults_when_fields_missing_or_null() {
+    let empty: ListFilesResp = serde_json::from_str("{}").unwrap();
+    assert!(empty.file_list_ao.folder_list.is_empty());
+    assert!(empty.file_list_ao.file_list.is_empty());
+
+    let null_ao: ListFilesResp = serde_json::from_str(r#"{"fileListAO":null}"#).unwrap();
+    assert!(null_ao.file_list_ao.folder_list.is_empty());
+
+    let null_lists: ListFilesResp =
+        serde_json::from_str(r#"{"fileListAO":{"folderList":null,"fileList":null}}"#).unwrap();
+    assert!(null_lists.file_list_ao.folder_list.is_empty());
+    assert!(null_lists.file_list_ao.file_list.is_empty());
+}
+
+#[test]
+fn qr_state_missing_status_is_unknown_not_success() {
+    let missing: QrStateResp = serde_json::from_str("{}").unwrap();
+    assert_eq!(missing.status, -999);
+
+    let ok: QrStateResp = serde_json::from_str(
+        r#"{"status":"0","msg":"success","redirectUrl":"https://cloud.189.cn/redirect"}"#,
+    )
+    .unwrap();
+    assert_eq!(ok.status, 0);
+    assert_eq!(ok.redirect_url, "https://cloud.189.cn/redirect");
+}
+
+#[test]
+fn session_response_defaults_res_code_to_failure() {
+    let missing: SessionResp = serde_json::from_str("{}").unwrap();
+    assert_eq!(missing.res_code, -1);
+
+    let ok: SessionResp = serde_json::from_str(
+        r#"{"res_code":"0","loginName":"tester","sessionKey":"k","sessionSecret":"s","accessToken":12345}"#,
+    )
+    .unwrap();
+    assert_eq!(ok.res_code, 0);
+    assert_eq!(ok.login_name, "tester");
+    assert_eq!(ok.session_key, "k");
+    assert_eq!(ok.session_secret, "s");
+    assert_eq!(ok.access_token, "12345");
+}
+
+#[test]
+fn login_submit_and_sms_response_defaults() {
+    let failed: LoginSubmitResp =
+        serde_json::from_str(r#"{"result":-1,"msg":"账号或密码错误"}"#).unwrap();
+    assert_eq!(failed.result, -1);
+    assert!(failed.to_url.is_empty());
+    assert_eq!(failed.msg, "账号或密码错误");
+
+    let sms: SmsSendResp = serde_json::from_str(r#"{"result":"0"}"#).unwrap();
+    assert_eq!(sms.result, 0);
+    assert!(sms.msg.is_empty());
+}
+
+// ---------- 分页累积器 ----------
+
+fn folder(id: Option<i64>, name: &str, modified: &str) -> FolderItem {
+    FolderItem {
+        id,
+        name: name.into(),
+        last_op_time: modified.into(),
+    }
+}
+
+fn file(id: Option<i64>, name: &str, size: i64, modified: &str) -> FileItem {
+    FileItem {
+        id,
+        name: name.into(),
+        size,
+        last_op_time: modified.into(),
+    }
+}
+
+#[test]
+fn accumulator_dedups_repeated_folders_and_stops() {
+    let mut acc = ListAccumulator::new(-11);
+    let repeated_folders = || {
+        vec![
+            folder(Some(1), "照片", "2026-12-18 09:00"),
+            folder(Some(2), "视频", "2026-12-17 09:00"),
+        ]
+    };
+
+    let page1 = FileListAo {
+        folder_list: repeated_folders(),
+        file_list: vec![file(Some(101), "a.jpg", 10, "2026-12-19 09:00")],
+    };
+    let page2 = FileListAo {
+        folder_list: repeated_folders(),
+        file_list: vec![file(Some(102), "b.pdf", 20, "2026-12-20 09:00")],
+    };
+    let page3 = FileListAo {
+        folder_list: repeated_folders(),
+        file_list: vec![file(Some(102), "b.pdf", 20, "2026-12-20 09:00")],
+    };
+
+    assert!(acc.apply(&page1, 2)); // raw 3 >= 2，新增 3
+    assert!(acc.apply(&page2, 2)); // raw 3 >= 2，新增 1
+    assert!(!acc.apply(&page3, 2)); // 全部重复，新增 0 → 停止
+
+    let out = acc.finish();
+    assert_eq!(out.len(), 4, "重复回传的目录不应导致条目重复");
+    assert_eq!(
+        out.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(),
+        vec!["照片", "视频", "b.pdf", "a.jpg"],
+        "目录在前，各自按修改时间倒序"
+    );
+    assert!(out[0].is_dir && out[1].is_dir);
+    assert_eq!(out[0].parent_id, -11);
+    assert_eq!(out[2].ext, "pdf");
+    assert_eq!(out[3].ext, "jpg");
+    assert_eq!(out[2].size, 20);
+}
+
+#[test]
+fn accumulator_stops_on_empty_or_partial_page() {
+    let mut empty_acc = ListAccumulator::new(-11);
+    assert!(!empty_acc.apply(&FileListAo::default(), 1000));
+    assert!(empty_acc.finish().is_empty());
+
+    let mut acc = ListAccumulator::new(-11);
+    let partial = FileListAo {
+        folder_list: vec![],
+        file_list: vec![file(Some(1), "x.txt", 1, "2026-01-01")],
+    };
+    assert!(!acc.apply(&partial, 1000));
+    assert_eq!(acc.finish().len(), 1);
+}
+
+#[test]
+fn accumulator_ignores_items_without_id() {
+    let mut acc = ListAccumulator::new(5);
+    let page = FileListAo {
+        folder_list: vec![folder(None, "坏目录", "")],
+        file_list: vec![file(Some(7), "ok.txt", 5, "2026-01-01")],
+    };
+    assert!(!acc.apply(&page, 10));
+    let out = acc.finish();
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].id, 7);
+    assert_eq!(out[0].parent_id, 5);
+}
+
+#[test]
+fn accumulator_continues_only_when_page_is_full_and_has_new_items() {
+    let mut acc = ListAccumulator::new(-11);
+    let full = FileListAo {
+        folder_list: vec![],
+        file_list: vec![
+            file(Some(1), "a", 1, ""),
+            file(Some(2), "b", 1, ""),
+            file(Some(3), "c", 1, ""),
+        ],
+    };
+    assert!(acc.apply(&full, 3));
+    // 同样 3 条且全部重复 → 不再翻页
+    assert!(!acc.apply(&full, 3));
+    assert_eq!(acc.finish().len(), 3);
+}
+
+// ---------- 登录状态机前置校验（不触网）----------
+
+#[tokio::test]
+async fn auth_status_without_session_is_logged_out() {
+    let d = test_driver();
+    let st = d.auth_status().await;
+    assert!(!st.logged_in);
+    assert_eq!(st.driver, "cloud189");
+}
+
+#[tokio::test]
+async fn password_login_rejects_blank_credentials_without_network() {
+    let d = test_driver();
+    let err = d.password_login("  ", "x").await.unwrap_err();
+    assert!(matches!(err, DriverError::InvalidInput(_)));
+    let err = d.password_login("user", "").await.unwrap_err();
+    assert!(matches!(err, DriverError::InvalidInput(_)));
+}
+
+#[tokio::test]
+async fn unknown_login_id_returns_flow_missing() {
+    let d = test_driver();
+    let err = d.qr_poll("nope").await.unwrap_err();
+    assert!(matches!(err, DriverError::LoginFlowMissing(_)));
+    let err = d.submit_captcha("nope", "1234").await.unwrap_err();
+    assert!(matches!(err, DriverError::LoginFlowMissing(_)));
+    let err = d.sms_submit("nope", "123456").await.unwrap_err();
+    assert!(matches!(err, DriverError::LoginFlowMissing(_)));
+}
+
+#[tokio::test]
+async fn captcha_and_sms_validate_empty_inputs() {
+    let d = test_driver();
+    assert!(matches!(
+        d.submit_captcha("", "1234").await.unwrap_err(),
+        DriverError::InvalidInput(_)
+    ));
+    assert!(matches!(
+        d.submit_captcha("id", "  ").await.unwrap_err(),
+        DriverError::InvalidInput(_)
+    ));
+    assert!(matches!(
+        d.sms_submit(" ", "123456").await.unwrap_err(),
+        DriverError::InvalidInput(_)
+    ));
+    assert!(matches!(
+        d.sms_submit("id", "").await.unwrap_err(),
+        DriverError::InvalidInput(_)
+    ));
+}
