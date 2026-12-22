@@ -28,6 +28,7 @@ import {
 import { api } from '../api'
 import { toast as pushToast } from '../store/toast'
 import { capacityPlugin } from './builtin/capacity'
+import { musicServerPlugin } from './builtin/music'
 import { normalizeIcon, normalizeManifest } from './manifest'
 
 const STORAGE_KEY = 'ty.plugins.v1'
@@ -495,6 +496,7 @@ export function installBuiltinPlugins() {
   if (installed) return
   installed = true
   registerPlugin(capacityPlugin)
+  registerPlugin(musicServerPlugin)
 }
 
 // ---------- 商店插件：安装 / 恢复 / 卸载 ----------

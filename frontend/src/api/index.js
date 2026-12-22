@@ -79,6 +79,15 @@ export const api = {
   }),
   // 云盘容量：{ total, used, free, updated_at }（单位字节；未登录返回 401 JSON error）
   capacity: () => req('/api/capacity'),
+  // 音乐服务器（Emby 兼容接口）管理：settings 读写 / 触发扫描 / 状态轮询
+  musicSettings: () => req('/api/music/settings'),
+  // password 传空串表示保持不变；保存后返回与 GET 相同结构
+  saveMusicSettings: (payload) => req('/api/music/settings', {
+    method: 'PUT',
+    body: JSON.stringify(payload)
+  }),
+  musicRescan: () => req('/api/music/rescan', { method: 'POST' }),
+  musicStatus: () => req('/api/music/status'),
   // 创建上传会话（M2）：返回
   // { status: 'uploading' | 'done', session_id?, upload_file_id?, slice_size, slice_count, expires_in?, file? }
   // status='done' 表示秒传命中、文件已创建；文件超过单个分片时需传 sliceMd5（各分片 MD5 以 \n 连接的 MD5）
