@@ -2,9 +2,9 @@ use anyhow::Result;
 use std::sync::{Arc, RwLock};
 use tokio::task;
 
-/// 只允许当前用户读写的落盘（会话/设备凭据文件）
+/// 只允许当前用户读写的落盘（会话/设备凭据/音乐服务器设置等敏感文件）
 /// Unix 上显式设 0600；Windows 上继承用户目录 ACL
-fn write_private(path: &str, contents: &str) -> std::io::Result<()> {
+pub(crate) fn write_private(path: &str, contents: &str) -> std::io::Result<()> {
     use std::io::Write;
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);

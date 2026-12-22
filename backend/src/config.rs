@@ -18,6 +18,9 @@ pub struct AppConfig {
     /// 容量展示口径：auto（按上游数据自动判断是否存储融合）/ merged（强制按融合池）/ split（强制分项）
     #[serde(default = "default_capacity_mode")]
     pub capacity_mode: String,
+    /// 服务监听地址（IPv4/IPv6 字面量）；默认仅回环，配置为 0.0.0.0 等地址会暴露到局域网
+    #[serde(default = "default_host")]
+    pub host: String,
 }
 
 fn default_version() -> u32 {
@@ -32,6 +35,9 @@ fn default_driver() -> String {
 fn default_capacity_mode() -> String {
     "auto".into()
 }
+fn default_host() -> String {
+    "127.0.0.1".into()
+}
 
 impl Default for AppConfig {
     fn default() -> Self {
@@ -40,6 +46,7 @@ impl Default for AppConfig {
             port: default_port(),
             driver: default_driver(),
             capacity_mode: default_capacity_mode(),
+            host: default_host(),
         }
     }
 }
@@ -123,6 +130,21 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn host_defaults_to_loopback_for_legacy_and_empty_configs() {
+        // 旧配置无 host 字段、空对象反序列化，均回退默认回环地址
+        let cfg: AppConfig = serde_json::from_str(r#"{"port": 9001}"#).unwrap();
+        assert_eq!(cfg.host, "127.0.0.1");
+        let cfg: AppConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(cfg.host, "127.0.0.1");
+        let cfg = AppConfig::default();
+        assert_eq!(cfg.host, "127.0.0.1");
+
+        // 显式配置生效
+        let cfg: AppConfig = serde_json::from_str(r#"{"port": 8090, "host": "0.0.0.0"}"#).unwrap();
+        assert_eq!(cfg.host, "0.0.0.0");
     }
 
     #[test]

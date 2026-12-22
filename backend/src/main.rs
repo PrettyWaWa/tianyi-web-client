@@ -1,9 +1,12 @@
 mod config;
 mod driver;
 mod error;
+mod music;
 mod session;
 mod upload;
 
+#[cfg(test)]
+mod music_tests;
 #[cfg(test)]
 mod tests;
 
@@ -25,6 +28,7 @@ use driver::{
     UploadCommitRequest, UploadInitRequest, UploadPartSpec,
 };
 use error::ApiError;
+use music::MusicServer;
 use rust_embed::RustEmbed;
 use session::SessionStore;
 use std::sync::{Arc, RwLock};
@@ -36,6 +40,8 @@ use uuid::Uuid;
 
 /// 数据文件路径：启动装配与状态接口展示共用，避免提示与实际不一致
 const SESSION_PATH: &str = "data/session.json";
+/// 音乐服务器设置与索引落盘路径（0600）
+const MUSIC_SERVER_PATH: &str = "data/music-server.json";
 
 /// 前端构建产物（`frontend/dist`）内嵌进二进制；debug 构建下运行时直接读磁盘
 #[derive(RustEmbed)]
@@ -50,6 +56,7 @@ struct AppState {
     c189: Arc<dyn FileDriver>,
     auth: Arc<dyn AuthProvider>,
     uploads: Arc<UploadRegistry>,
+    music: Arc<MusicServer>,
 }
 
 impl AppState {
@@ -107,22 +114,45 @@ async fn main() {
         c189: c189.clone(),
         auth: c189,
         uploads: Arc::new(UploadRegistry::new()),
+        music: Arc::new(MusicServer::new(MUSIC_SERVER_PATH)),
     };
 
-    let port = cfg.port;
-    let app = build_app(state);
+    // 音乐服务器已启用时，启动即执行一次初始扫描
+    if state.music.settings().enabled {
+        info!("音乐服务器已启用，启动时执行初始扫描");
+        state.music.scan(state.active());
+    }
 
-    // 仅监听回环地址：登录态可操作云盘，禁止暴露到局域网
-    let listener = match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
-        Ok(l) => l,
+    let port = cfg.port;
+    let host = cfg.host.trim().parse::<std::net::IpAddr>();
+    let host = match host {
+        Ok(ip) => ip,
         Err(e) => {
-            error!(port, error = %e, "监听端口失败");
+            error!(host = %cfg.host, error = %e, "启动失败：配置的监听地址不是合法 IP");
             std::process::exit(1);
         }
     };
+    let app = build_app(state);
+
+    // 默认仅监听回环地址；显式配置非回环地址时提醒局域网暴露风险
+    let is_loopback = host.is_loopback();
+    let listener = match tokio::net::TcpListener::bind((host, port)).await {
+        Ok(l) => l,
+        Err(e) => {
+            error!(host = %cfg.host, port, error = %e, "监听端口失败");
+            std::process::exit(1);
+        }
+    };
+    if !is_loopback {
+        warn!(
+            host = %cfg.host,
+            port,
+            "服务监听在非回环地址，局域网内设备均可访问（含登录态与 Emby 音乐接口）"
+        );
+    }
     info!(
-        url = %format!("http://127.0.0.1:{port}"),
-        "tianyi-web-client 已启动（API + 前端静态资源）"
+        url = %format!("http://{}:{port}", cfg.host),
+        "tianyi-web-client 已启动（API + Emby 音乐服务器 + 前端静态资源）"
     );
     if let Err(e) = axum::serve(listener, app).await {
         error!(error = %e, "服务异常退出");
@@ -183,6 +213,37 @@ fn build_app(state: AppState) -> Router {
             put(upload_part_proxy).layer(DefaultBodyLimit::max(MAX_PART_BODY_BYTES)),
         )
         .route("/api/upload/session/{id}/commit", post(upload_commit))
+        // ---------- Emby 兼容音乐服务器 ----------
+        .route("/emby/System/Info/Public", get(music::system_info_public))
+        .route("/emby/System/Ping", get(music::system_ping))
+        .route(
+            "/emby/Users/AuthenticateByName",
+            post(music::authenticate_by_name),
+        )
+        .route("/emby/Users/{user_id}/Views", get(music::user_views))
+        .route("/emby/Users/{user_id}/Items", get(music::user_items))
+        .route("/emby/Artists", get(music::emby_artists))
+        .route("/emby/AlbumArtists", get(music::emby_album_artists))
+        .route("/emby/MusicGenres", get(music::emby_music_genres))
+        .route("/emby/Items/{id}", get(music::item_detail))
+        .route("/emby/Items/{id}/PlaybackInfo", post(music::playback_info))
+        .route("/emby/Audio/{id}/universal", get(music::audio_universal))
+        .route("/emby/Audio/{id}/stream", get(music::audio_stream))
+        .route("/emby/Audio/{id}/original", get(music::audio_original))
+        .route("/emby/Items/{id}/Download", get(music::item_download))
+        .route("/emby/Items/{id}/File", get(music::item_file))
+        .route("/emby/Items/{id}/Images/Primary", get(music::item_image))
+        .route(
+            "/emby/Items/{id}/Images/Primary/{tag}",
+            get(music::item_image),
+        )
+        // ---------- 音乐服务器管理 ----------
+        .route(
+            "/api/music/settings",
+            get(music::music_settings_get).put(music::music_settings_put),
+        )
+        .route("/api/music/rescan", post(music::music_rescan))
+        .route("/api/music/status", get(music::music_status))
         .with_state(state)
         .fallback(static_handler)
         .layer(middleware::from_fn(log_requests))
@@ -230,7 +291,7 @@ async fn auth_status(State(st): State<AppState>) -> Json<StatusResponse> {
         driver_name,
         driver_transport,
         login_storage,
-        backend_url: format!("http://127.0.0.1:{}", st.cfg.port),
+        backend_url: format!("http://{}:{}", st.cfg.host, st.cfg.port),
     })
 }
 
@@ -909,7 +970,8 @@ async fn upload_commit(
 
 async fn static_handler(method: Method, uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
-    if path == "api" || path.starts_with("api/") {
+    if path == "api" || path.starts_with("api/") || path == "emby" || path.starts_with("emby/") {
+        // API 前缀不回退 SPA，未匹配路由统一 JSON 404
         return ApiError::not_found().into_response();
     }
     if method != Method::GET && method != Method::HEAD {

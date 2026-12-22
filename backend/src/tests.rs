@@ -39,6 +39,7 @@ impl Fixture {
         std::fs::create_dir_all(&dir).unwrap();
         let session_path = dir.join("session.json");
         let device_path = dir.join("device.json");
+        let music_path = dir.join("music-server.json");
         let store = Arc::new(RwLock::new(SessionStore::new(
             session_path.to_str().unwrap(),
         )));
@@ -58,6 +59,7 @@ impl Fixture {
             c189: c189.clone(),
             auth: c189,
             uploads: Arc::new(UploadRegistry::new()),
+            music: Arc::new(crate::music::MusicServer::new(music_path.to_str().unwrap())),
         };
         Self {
             app: build_app(state),
