@@ -148,7 +148,7 @@
       </div>
 
       <p class="store-source">
-        <span>商店托管在 GitHub：<a :href="STORE_REPO_URL" target="_blank" rel="noopener">plugin-store 仓库目录</a></span>
+        <span>商店托管在 GitHub：<a :href="STORE_REPO_URL" target="_blank" rel="noopener">plugin-store 仓库目录</a>，不可用时自动回退本机内置镜像</span>
         <span class="source-cur" :title="storeState.sourceUsed || storeSources()[0]">当前源：{{ sourceText }}</span>
       </p>
 
@@ -159,7 +159,7 @@
 
       <div v-if="storeState.loading && !storeState.loaded" class="store-state" role="status">
         <span class="spinner" aria-hidden="true"></span>
-        <span>正在从 GitHub 加载插件商店…</span>
+        <span>正在加载插件商店…</span>
       </div>
 
       <div v-else-if="storeState.error && !storeState.loaded" class="store-state err" role="alert">
@@ -281,7 +281,7 @@
                 @keydown.enter.prevent="saveSource"
               />
               <p class="modal-sub">
-                留空保存则恢复默认 GitHub 源（{{ hostOf(DEFAULT_STORE_SOURCES[0]) }} / {{ hostOf(DEFAULT_STORE_SOURCES[1]) }}）。
+                留空保存则恢复默认源（GitHub 镜像 {{ hostOf(DEFAULT_STORE_SOURCES[0]) }}、{{ hostOf(DEFAULT_STORE_SOURCES[1]) }} 与本机内置镜像）。
                 本地调试可填写 <code>http://127.0.0.1:8091/store.json</code>。
               </p>
               <p v-if="sourceError" class="modal-error" role="alert">{{ sourceError }}</p>

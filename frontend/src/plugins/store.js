@@ -1,8 +1,9 @@
 // 插件商店客户端
 //
 // 商店索引托管在 GitHub 仓库（默认本仓库 plugin-store/store.json）：
-// 依次尝试 jsDelivr 镜像与 raw.githubusercontent.com，任一可用即可；也可在插件中心「商店源」
-// 填写自定义地址（本地调试可用 http://127.0.0.1:8091/store.json）。
+// 依次尝试 jsDelivr 镜像、raw.githubusercontent.com 与本机内置镜像（构建时拷入前端的
+// /plugin-store/store.json，同源加载，不依赖外网），任一可用即可；也可在插件中心
+// 「商店源」填写自定义地址（本地调试可用 http://127.0.0.1:8091/store.json）。
 // 商店只提供索引与入口脚本，安装后代码缓存在本机，离线也能启动。
 import { reactive } from 'vue'
 import { toast as pushToast } from '../store/toast'
@@ -14,6 +15,18 @@ export const DEFAULT_STORE_SOURCES = Object.freeze([
   'https://raw.githubusercontent.com/PrettyWaWa/tianyi-web-client/main/plugin-store/store.json'
 ])
 export const STORE_REPO_URL = 'https://github.com/PrettyWaWa/tianyi-web-client/tree/main/plugin-store'
+
+/** 本机内置镜像源（前端构建时把仓库 plugin-store/ 拷入 dist/plugin-store/，由后端静态服务） */
+export function builtinLocalStoreSource() {
+  if (typeof location === 'undefined' || !location.origin) return ''
+  return `${location.origin}/plugin-store/store.json`
+}
+
+/** 默认源：GitHub 两个镜像优先（内容最新），本机内置镜像兜底（不依赖外网） */
+export function builtinStoreSources() {
+  const local = builtinLocalStoreSource()
+  return local ? [...DEFAULT_STORE_SOURCES, local] : [...DEFAULT_STORE_SOURCES]
+}
 
 const SOURCE_KEY = 'ty.pluginStore.source.v1'
 const FETCH_TIMEOUT_MS = 10000
@@ -50,7 +63,7 @@ export const storeState = reactive({
 let loadSeq = 0
 
 export function storeSources() {
-  return storeState.customSource ? [storeState.customSource] : [...DEFAULT_STORE_SOURCES]
+  return storeState.customSource ? [storeState.customSource] : builtinStoreSources()
 }
 
 export function hostOf(url) {
