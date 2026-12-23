@@ -244,6 +244,7 @@ fn build_app(state: AppState) -> Router {
         )
         .route("/api/music/rescan", post(music::music_rescan))
         .route("/api/music/status", get(music::music_status))
+        .route("/api/music/library", get(music::music_library))
         .with_state(state)
         .fallback(static_handler)
         .layer(middleware::from_fn(log_requests))

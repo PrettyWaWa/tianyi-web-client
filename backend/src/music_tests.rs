@@ -440,6 +440,80 @@ async fn unknown_emby_path_returns_json_404() {
     assert!(body_json(&body)["error"]["code"].is_string());
 }
 
+// ---------- /api/music/library 曲库只读接口 ----------
+
+#[tokio::test]
+async fn library_returns_full_catalog_after_scan() {
+    let f = MusicFixture::new();
+    enable_library(&f).await;
+
+    let (status, _, body) = send(&f.app, req_get("/api/music/library")).await;
+    assert_eq!(status, StatusCode::OK);
+    let v = body_json(&body);
+    assert_eq!(v["enabled"], true);
+    assert_eq!(v["status"], "ready");
+    assert_eq!(v["scope"], "personal");
+    assert_eq!(v["folder_id"], "104");
+    assert_eq!(v["folder_name"], "音乐");
+    assert!(v["scanned_at"].as_str().unwrap().len() >= 10);
+    assert!(v["error"].is_null());
+
+    // counts 与数组一致
+    assert_eq!(v["counts"]["tracks"], 2);
+    assert_eq!(v["counts"]["artists"], 1);
+    assert_eq!(v["counts"]["albums"], 1);
+    assert_eq!(v["tracks"].as_array().unwrap().len(), 2);
+    assert_eq!(v["albums"].as_array().unwrap().len(), 1);
+    assert_eq!(v["artists"].as_array().unwrap().len(), 1);
+
+    // 曲目标题（库内按 track_number → title 排序）
+    let titles: Vec<&str> = v["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles, vec!["flac_demo_24bit", "podcast_ep12"]);
+
+    // 每条 track 的关键字段非空且 scope 为小写字符串
+    for t in v["tracks"].as_array().unwrap() {
+        assert!(!t["id"].as_str().unwrap().is_empty());
+        assert!(!t["file_id"].as_str().unwrap().is_empty());
+        assert!(!t["ext"].as_str().unwrap().is_empty());
+        assert_eq!(t["scope"], "personal");
+        assert!(t["size"].as_i64().unwrap() > 0);
+        assert!(!t["album_id"].as_str().unwrap().is_empty());
+        assert!(!t["artist_id"].as_str().unwrap().is_empty());
+    }
+
+    // 歌手/专辑统计字段
+    let artist = &v["artists"][0];
+    assert_eq!(artist["name"], "未知歌手");
+    assert_eq!(artist["album_count"], 1);
+    assert_eq!(artist["track_count"], 2);
+    let album = &v["albums"][0];
+    assert_eq!(album["name"], "未知专辑");
+    assert_eq!(album["artist"], "未知歌手");
+    assert_eq!(album["track_count"], 2);
+}
+
+#[tokio::test]
+async fn library_returns_empty_arrays_when_not_ready() {
+    let f = MusicFixture::new();
+    // 未启用未扫描：idle，不 5xx
+    let (status, _, body) = send(&f.app, req_get("/api/music/library")).await;
+    assert_eq!(status, StatusCode::OK);
+    let v = body_json(&body);
+    assert_eq!(v["enabled"], false);
+    assert_eq!(v["status"], "idle");
+    assert!(v["error"].is_null());
+    assert!(v["scanned_at"].is_null());
+    assert!(v["counts"]["tracks"] == 0);
+    assert!(v["artists"].as_array().unwrap().is_empty());
+    assert!(v["albums"].as_array().unwrap().is_empty());
+    assert!(v["tracks"].as_array().unwrap().is_empty());
+}
+
 // ---------- 重扫的幂等与未启用拦截 ----------
 
 #[tokio::test]

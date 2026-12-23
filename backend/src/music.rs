@@ -128,7 +128,7 @@ pub struct Track {
     pub rel_path: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Album {
     pub id: String,
     pub name: String,
@@ -137,7 +137,7 @@ pub struct Album {
     pub track_count: usize,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Artist {
     pub id: String,
     pub name: String,
@@ -1206,6 +1206,96 @@ pub(crate) async fn music_status(
         scanned_at,
         counts,
     }))
+}
+
+// ---------- /api/music/library 曲库只读视图 ----------
+
+/// GET /api/music/library 响应：全量曲库（免鉴权，供前端播放器拉取扫描结果）
+#[derive(Serialize)]
+pub(crate) struct MusicLibraryView {
+    enabled: bool,
+    status: String,
+    error: Option<String>,
+    scanned_at: Option<String>,
+    scope: String,
+    folder_id: String,
+    folder_name: String,
+    counts: Counts,
+    artists: Vec<Artist>,
+    albums: Vec<Album>,
+    tracks: Vec<LibraryTrackView>,
+}
+
+/// 对外曲目视图：与内部 Track 对齐，但剔除 rel_path 并按约定字段序列化
+#[derive(Serialize)]
+pub(crate) struct LibraryTrackView {
+    id: String,
+    title: String,
+    track_number: u32,
+    album: String,
+    album_id: String,
+    artist: String,
+    artist_id: String,
+    file_id: String,
+    scope: FileScope,
+    size: i64,
+    ext: String,
+}
+
+impl From<&Track> for LibraryTrackView {
+    fn from(t: &Track) -> Self {
+        Self {
+            id: t.id.clone(),
+            title: t.title.clone(),
+            track_number: t.track_number,
+            album: t.album.clone(),
+            album_id: t.album_id.clone(),
+            artist: t.artist.clone(),
+            artist_id: t.artist_id.clone(),
+            file_id: t.file_id.clone(),
+            scope: t.scope,
+            size: t.size,
+            ext: t.ext.clone(),
+        }
+    }
+}
+
+/// 全量返回曲库；status 非 ready 时条目数组为空但状态字段照实返回
+pub(crate) async fn music_library(State(st): State<AppState>) -> Json<MusicLibraryView> {
+    let settings = st.music.settings();
+    let lib = st.music.state.read().unwrap();
+    let ready = lib.status == "ready";
+    // 初始态（空串）对外统一展示为 idle
+    let status = if lib.status.is_empty() {
+        "idle".to_string()
+    } else {
+        lib.status.clone()
+    };
+    Json(MusicLibraryView {
+        enabled: settings.enabled,
+        status,
+        error: lib.error.clone(),
+        scanned_at: lib.scanned_at.clone(),
+        scope: settings.scope.as_str().to_string(),
+        folder_id: settings.folder_id.clone(),
+        folder_name: settings.display_folder_name(),
+        counts: lib.counts(),
+        artists: if ready {
+            lib.artists.clone()
+        } else {
+            Vec::new()
+        },
+        albums: if ready {
+            lib.albums.clone()
+        } else {
+            Vec::new()
+        },
+        tracks: if ready {
+            lib.tracks.iter().map(LibraryTrackView::from).collect()
+        } else {
+            Vec::new()
+        },
+    })
 }
 
 // ---------- 单元测试 ----------
