@@ -381,7 +381,8 @@ function teardown(id) {
   purge(id)
 }
 
-function pluginViewKeys(id) {
+/** 某插件贡献的视图 key 列表（供插件中心「打开」入口等判断插件是否注册了专属页面） */
+export function pluginViewKeys(id) {
   return Object.keys(slots.views).filter(k => slots.views[k].pluginId === id)
 }
 

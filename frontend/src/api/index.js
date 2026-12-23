@@ -48,9 +48,9 @@ export const api = {
   // 文件列表：scope='personal'|'family'；personal 根目录 parent_id 为 '-11'，family 根目录为空串（必须编码进 URL）
   listFiles: (parentId, scope = 'personal') =>
     req(`/api/files?scope=${encodeURIComponent(scope)}&parent_id=${encodeURIComponent(parentId ?? '')}`),
-  // 下载直链：GET /api/files/download/{scope}/{id}
-  downloadUrl: (id, scope = 'personal') =>
-    req(`/api/files/download/${encodeURIComponent(scope)}/${encodeURIComponent(id)}`),
+  // 下载直链：GET /api/files/download/{scope}/{id}；opts 透传 fetch 参数（如 { signal } 用于超时/中止）
+  downloadUrl: (id, scope = 'personal', opts = {}) =>
+    req(`/api/files/download/${encodeURIComponent(scope)}/${encodeURIComponent(id)}`, opts),
   // 新建文件夹
   mkdir: (scope, parentId, name) => req('/api/files/mkdir', {
     method: 'POST',
@@ -79,6 +79,8 @@ export const api = {
   }),
   // 云盘容量：{ total, used, free, updated_at }（单位字节；未登录返回 401 JSON error）
   capacity: () => req('/api/capacity'),
+  // 音乐曲库（只读）：{ enabled, status, error, scanned_at, scope, counts, artists, albums, tracks }
+  musicLibrary: () => req('/api/music/library'),
   // 音乐服务器（Emby 兼容接口）管理：settings 读写 / 触发扫描 / 状态轮询
   musicSettings: () => req('/api/music/settings'),
   // password 传空串表示保持不变；保存后返回与 GET 相同结构

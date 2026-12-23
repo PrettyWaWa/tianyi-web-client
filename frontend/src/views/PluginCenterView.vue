@@ -1,5 +1,5 @@
 <template>
-  <div class="page-body plugin-center">
+  <div ref="rootEl" class="page-body plugin-center">
     <p class="lede">启用、停用或卸载扩展能力，或从 GitHub 插件商店安装新插件。</p>
 
     <div class="tabs" role="tablist" aria-label="插件管理">
@@ -81,6 +81,18 @@
           </div>
 
           <div class="pact">
+            <button
+              v-if="p.status !== 'error' && viewKeyOf(p)"
+              type="button"
+              class="ghost sm open-btn"
+              :aria-label="`打开 ${p.name}`"
+              @click="openView(p)"
+            >
+              打开
+              <svg class="icon open-ic" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M5 12h13M12 6l6 6-6 6" />
+              </svg>
+            </button>
             <template v-if="p.status === 'error'">
               <span class="perr">加载失败</span>
               <button type="button" class="ghost sm" :aria-label="`重试加载 ${p.name}`" @click="retry(p)">重试</button>
@@ -286,10 +298,15 @@
   </div>
 </template>
 
+<script>
+// 模块级变量：记录离开插件中心时的滚动位置，返回时恢复（视图被 v-if 卸载，组件内状态不保留）
+let savedScrollTop = 0
+</script>
+
 <script setup>
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { compareVersions } from '../plugins/manifest'
-import { disablePlugin, enablePlugin, plugins, retryPlugin } from '../plugins/registry'
+import { disablePlugin, enablePlugin, pluginViewKeys, plugins, retryPlugin } from '../plugins/registry'
 import {
   DEFAULT_STORE_SOURCES,
   STORE_REPO_URL,
@@ -314,6 +331,23 @@ const tab = ref('installed')
 const query = ref('')
 const tabInstalledEl = ref(null)
 const tabStoreEl = ref(null)
+const rootEl = ref(null)
+
+onMounted(() => {
+  // 返回插件中心：恢复上次离开时的滚动位置
+  nextTick(() => {
+    if (rootEl.value && savedScrollTop > 0) rootEl.value.scrollTop = savedScrollTop
+  })
+})
+
+onBeforeUnmount(() => {
+  // 离开插件中心（如点「打开」进入插件专属页）：记录当前滚动位置
+  if (rootEl.value) savedScrollTop = rootEl.value.scrollTop
+  if (offEsc) {
+    offEsc()
+    offEsc = null
+  }
+})
 
 // ---- 弹窗（卸载确认 / 商店源）----
 const modal = ref(null)
@@ -348,6 +382,15 @@ function toggle(p) {
 
 function retry(p) {
   retryPlugin(p.id)
+}
+
+// ---- 「打开」专属页入口：仅注册了 view 的插件显示，点击立即导航 ----
+function viewKeyOf(p) {
+  return pluginViewKeys(p.id)[0] || ''
+}
+function openView(p) {
+  const key = viewKeyOf(p)
+  if (key) location.hash = '#' + key
 }
 
 function openUninstall(p) {
@@ -478,13 +521,6 @@ function trapTab(e) {
     first.focus()
   }
 }
-
-onBeforeUnmount(() => {
-  if (offEsc) {
-    offEsc()
-    offEsc = null
-  }
-})
 </script>
 
 <style scoped>
@@ -610,6 +646,10 @@ onBeforeUnmount(() => {
 .perr-line { font-size: 11.5px; color: var(--danger); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .pact { flex-shrink: 0; display: flex; align-items: center; gap: 6px; }
+/* 「打开」专属页入口：hover 文字与箭头转强调色 */
+.open-btn { color: var(--ink-2); }
+.open-btn:hover { color: var(--accent-strong); background: var(--accent-soft); border-color: transparent; }
+.open-ic { width: 13px; height: 13px; }
 /* 开关按钮：role="switch" + aria-checked，视觉沿用「已启用」胶囊 / 「启用」ghost */
 .switch {
   height: 28px;
