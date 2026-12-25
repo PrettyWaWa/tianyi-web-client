@@ -43,7 +43,7 @@ let offEsc = null
 function estimateHeight() {
   const coarse = typeof window !== 'undefined' && window.matchMedia
     && window.matchMedia('(pointer: coarse)').matches
-  const item = coarse ? 46 : 34
+  const item = coarse ? 46 : 32
   return props.actions.length * item + 14
 }
 
@@ -95,21 +95,24 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .more { position: relative; display: inline-flex; }
+/* 菜单体：z 5（页内浮层，规范 §6.1）；.glass 材质 blur 20px */
 .menu {
   position: absolute;
   right: 0;
   bottom: calc(100% + 6px);
   z-index: 5;
-  min-width: 148px;
-  padding: 6px;
+  min-width: 180px;
+  padding: 5px;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  border-radius: 12px;
-  background: #fff;
-  border: 1px solid var(--line);
-  box-shadow: 0 10px 30px rgba(24, 44, 84, 0.16);
-  animation: menu-in var(--dur-1, 150ms) cubic-bezier(0.4, 0, 0.2, 1);
+  border-radius: var(--radius-m);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-brd);
+  backdrop-filter: blur(20px) saturate(1.2);
+  -webkit-backdrop-filter: blur(20px) saturate(1.2);
+  box-shadow: var(--shadow-window);
+  animation: menu-in var(--dur-1) var(--ease);
 }
 .menu.down {
   top: calc(100% + 6px);
@@ -118,18 +121,19 @@ onBeforeUnmount(() => {
 .menu-item {
   justify-content: flex-start;
   width: 100%;
-  min-height: 32px;
+  min-height: 30px;
   padding: 0 10px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--radius-s);
   background: transparent;
   box-shadow: none;
-  font-size: 12.5px;
-  color: var(--ink);
+  font-size: var(--fs-3);
+  color: var(--text-1);
 }
-.menu-item:hover { background: var(--accent-soft); color: var(--accent-strong); border-color: transparent; }
+/* macOS 菜单选中语义：accent 填充白字 */
+.menu-item:hover { background: var(--accent); color: #fff; border-color: transparent; }
 .menu-item.danger { color: var(--danger); }
-.menu-item.danger:hover { background: var(--danger-soft); color: var(--danger); }
+.menu-item.danger:hover { background: var(--danger); color: #fff; }
 
 @keyframes menu-in {
   from { opacity: 0; transform: translateY(6px); }

@@ -2,10 +2,8 @@
   <aside id="side-nav" class="side" :class="{ expanded, 'mobile-open': mobileOpen }">
     <div class="side-top">
       <div class="brand" title="天翼云盘 · 网页客户端">
-        <span class="mark">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M7.2 18a4.3 4.3 0 0 1-.5-8.57A5.8 5.8 0 0 1 18 10.2a4 4 0 0 1 0 7.8H7.2Z" />
-          </svg>
+        <span class="mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M7.2 18a4.3 4.3 0 0 1-.5-8.57A5.8 5.8 0 0 1 18 10.2a4 4 0 0 1 0 7.8H7.2Z" /></svg>
         </span>
         <span v-if="expanded" class="brand-text">
           <b>天翼云盘</b>
@@ -13,7 +11,7 @@
         </span>
       </div>
 
-      <!-- ≥1024：展开/收起内联侧栏 -->
+      <!-- ≥1024：展开/收起内联侧栏（折叠态持久化 ty.sidebar.collapsed，由壳层写入） -->
       <button
         type="button"
         class="collapse ghost"
@@ -44,6 +42,8 @@
     </div>
 
     <nav class="nav" aria-label="主导航">
+      <h2 class="group-title">收藏</h2>
+
       <button
         v-for="v in CORE_NAV"
         :key="v.key"
@@ -61,9 +61,9 @@
         <span v-if="expanded" class="nav-label">{{ v.label }}</span>
       </button>
 
-      <div class="nav-sep" role="separator"></div>
+      <h2 class="group-title">插件</h2>
 
-      <!-- 扩展组：首项固定「插件中心」（系统项，不可禁用） -->
+      <!-- 扩展组首项固定「插件中心」（系统项，不可禁用），其后为插件动态注册项 -->
       <button
         type="button"
         class="nav-item"
@@ -128,6 +128,7 @@ defineProps({
 
 const emit = defineEmits(['navigate', 'toggle-collapse', 'close-mobile', 'open-capacity'])
 
+// 「收藏」组：文件 / 设置
 const CORE_NAV = [
   {
     key: 'files',
@@ -141,7 +142,7 @@ const CORE_NAV = [
   }
 ]
 
-// 扩展组首项：插件中心（拼图线性 icon）
+// 「插件」组首项：插件中心（拼图线性 icon）
 const EXT_HEAD = {
   key: 'plugins',
   label: '插件中心',
@@ -161,14 +162,15 @@ function onOpenCapacity(ev) {
   z-index: 2;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 8px;
   padding: 12px 10px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.44), rgba(255, 255, 255, 0.22));
-  border-right: 1px solid var(--line);
-  transition: width var(--dur-2, 220ms) cubic-bezier(0.4, 0, 0.2, 1);
+  /* 壳层内：只取半透明底色，不叠加 backdrop-filter（禁止玻璃嵌套） */
+  background: var(--glass-bg);
+  border-right: 1px solid var(--separator);
+  transition: width var(--dur-3) var(--ease);
   overflow: hidden;
 }
-.side.expanded { width: 204px; }
+.side.expanded { width: 216px; }
 
 .side-top { display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .side.expanded .side-top { flex-direction: row; justify-content: space-between; padding: 0 2px; }
@@ -178,46 +180,70 @@ function onOpenCapacity(ev) {
   width: 32px;
   height: 32px;
   flex-shrink: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-m);
   display: grid;
   place-items: center;
-  background: linear-gradient(145deg, #2e86ff 0%, #0b57e0 100%);
-  box-shadow: 0 4px 12px rgba(11, 99, 246, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-soft-2);
+  color: var(--accent);
 }
-.mark svg { width: 18px; height: 18px; fill: #fff; }
+.mark svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .brand-text { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
-.brand-text b { font-size: 13.5px; font-weight: 620; letter-spacing: 0.02em; white-space: nowrap; }
-.brand-text small { font-size: 10.5px; color: var(--ink-3); letter-spacing: 0.06em; white-space: nowrap; }
+.brand-text b { font-size: var(--fs-3); font-weight: var(--fw-semibold); color: var(--text-1); white-space: nowrap; }
+.brand-text small { font-size: var(--fs-1); color: var(--text-3); letter-spacing: 0.06em; white-space: nowrap; }
 
-.collapse { width: 30px; height: 30px; padding: 0; justify-content: center; border-radius: 8px; flex-shrink: 0; }
+.collapse { width: 28px; height: 28px; padding: 0; justify-content: center; border-radius: var(--radius-s); flex-shrink: 0; }
 .close-mobile { display: none; }
 
-.nav { display: flex; flex-direction: column; gap: 4px; min-height: 0; }
+.nav { display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow-y: auto; }
+
+/* 分组标题：--fs-1 500 --text-3（Finder 式分组） */
+.group-title {
+  margin: 0;
+  padding: 14px 10px 4px;
+  font-size: var(--fs-1);
+  font-weight: var(--fw-medium);
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.side:not(.expanded) .group-title { display: none; }
+
 .nav-item {
   width: 100%;
-  height: 38px;
+  height: 32px;
   padding: 0 10px;
   justify-content: flex-start;
   gap: 10px;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: var(--radius-s);
   background: transparent;
-  color: var(--ink-2);
-  font-size: 13.5px;
-  font-weight: 500;
+  box-shadow: none;
+  color: var(--text-1);
+  font-size: var(--fs-3);
+  font-weight: var(--fw-medium);
 }
-.nav-item:hover { background: rgba(255, 255, 255, 0.55); color: var(--ink); border-color: transparent; }
+.nav-item .icon { color: var(--text-2); }
+.nav-item:hover { background: var(--fill-1); }
+.nav-item:active { background: var(--fill-3); }
+.nav-item:focus-visible { box-shadow: var(--focus-ring); outline: none; }
+/* 选中：accent 淡底 + accent 文字/图标（禁灰底加粗组合） */
 .nav-item.active {
-  background: #fff;
-  color: var(--ink);
-  border-color: rgba(14, 31, 56, 0.06);
-  box-shadow: 0 1px 2px rgba(14, 31, 56, 0.05), 0 6px 16px rgba(14, 31, 56, 0.07);
+  background: var(--fill-selected);
+  color: var(--accent);
+  font-weight: var(--fw-semibold);
 }
 .nav-item.active .icon { color: var(--accent); }
 .side:not(.expanded) .nav-item { width: 44px; padding: 0; justify-content: center; }
 .nav-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-.nav-sep { height: 1px; margin: 8px 6px; background: var(--line); }
 
 .side-foot { margin-top: auto; display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .side.expanded .side-foot { align-items: stretch; }
@@ -229,11 +255,9 @@ function onOpenCapacity(ev) {
   align-items: center;
   justify-content: center;
   gap: 7px;
-  border-radius: 9px;
-  background: rgba(255, 255, 255, 0.42);
-  border: 1px solid var(--line);
-  font-size: 12px;
-  color: var(--ink-2);
+  border-radius: var(--radius-m);
+  font-size: var(--fs-2);
+  color: var(--text-2);
   white-space: nowrap;
   overflow: hidden;
 }
@@ -242,16 +266,15 @@ function onOpenCapacity(ev) {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #16a36f;
-  box-shadow: 0 0 0 3px rgba(22, 163, 111, 0.14);
+  background: var(--ok);
   flex-shrink: 0;
 }
-.dot.off { background: var(--ink-3); box-shadow: 0 0 0 3px rgba(14, 31, 56, 0.08); }
+.dot.off { background: var(--text-3); }
 
-.cap-area { display: flex; justify-content: center; width: 184px; max-width: 100%; }
-.cap-area.ring-area { width: 32px; }
+.cap-area { display: flex; justify-content: center; width: 100%; max-width: 192px; }
+.cap-area.ring-area { max-width: none; width: 32px; }
 
-/* ≤1023：覆盖式导航（.shell 为 fixed 定位，作为包含块）。离开内联流，不占布局空间。 */
+/* ≤1023：off-canvas 覆盖式导航（.shell 为 fixed 定位，作为包含块），机制沿用现状 */
 @media (max-width: 1023px) {
   .side,
   .side.expanded {
@@ -263,13 +286,13 @@ function onOpenCapacity(ev) {
     z-index: 4;
     padding: 14px 12px;
     border-radius: 0 16px 16px 0;
-    border-right: 1px solid var(--line);
-    background: rgba(255, 255, 255, 0.92);
+    border-right: 1px solid var(--separator);
+    background: color-mix(in srgb, var(--surface) 93%, transparent);
     backdrop-filter: blur(24px) saturate(1.4);
     -webkit-backdrop-filter: blur(24px) saturate(1.4);
-    box-shadow: 18px 0 40px rgba(24, 44, 84, 0.14);
+    box-shadow: var(--shadow-window);
     transform: translateX(-100%);
-    transition: transform var(--dur-2, 220ms) cubic-bezier(0.4, 0, 0.2, 1);
+    transition: transform var(--dur-3) var(--ease);
   }
   .side.mobile-open { transform: translateX(0); }
   .side .collapse { display: none; }

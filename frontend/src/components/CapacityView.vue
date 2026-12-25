@@ -61,21 +61,7 @@
 
         <div class="ov-row">
           <span class="ov-label">更新时间</span>
-          <span class="ov-valwrap">
-            <span class="ov-value">{{ updatedText }}</span>
-            <button
-              type="button"
-              class="icon-btn ghost"
-              :disabled="loading"
-              aria-label="刷新容量"
-              title="刷新容量"
-              @click="refresh"
-            >
-              <svg class="icon" :class="{ spin: loading }" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v4h-4" />
-              </svg>
-            </button>
-          </span>
+          <span class="ov-value">{{ updatedText }}</span>
         </div>
 
         <div v-if="status === 'error'" class="ov-err" role="alert">
@@ -154,10 +140,10 @@
 </template>
 
 <script setup>
-import { computed, onMounted } from 'vue'
+import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { capacityStore, ensureCapacity, refreshCapacity, scopePct, scopeLevel } from '../store/capacity'
 import { bucketUsage, formatBytes, formatDateTime, usageSentence } from '../utils/format'
-import { setHeaderSub } from '../store/shell'
+import { registerToolbar, setHeaderSub } from '../store/shell'
 import CapacitySettings from './CapacitySettings.vue'
 
 const CLOUD_ICON = ['M7.2 18a4.3 4.3 0 0 1-.5-8.57A5.8 5.8 0 0 1 18 10.2a4 4 0 0 1 0 7.8H7.2Z']
@@ -226,15 +212,38 @@ function refresh() {
   refreshCapacity() // store 内 3s 冷却 + 在途去重，重复连点自动忽略
 }
 
+// ---- 工具栏注入（02-ux-spec §3.2 容量明细解剖表：右动作区 = 刷新 icon-btn）----
+// ⚠ 依赖工程师 A 的 registerToolbar 机制（store/shell.js）：disabled/spinning 传 getter，
+// App 渲染作用域内自动跟随 loading，仅注册一次；卸载时调返回的注销函数清理。
+const offToolbar = registerToolbar({
+  right: [
+    {
+      type: 'button',
+      id: 'capacity-refresh',
+      label: '刷新容量',
+      icon: ['M20 12a8 8 0 1 1-2.3-5.6M20 4v4h-4'],
+      iconOnly: true,
+      disabled: () => loading.value,
+      spinning: () => loading.value,
+      run: () => refresh()
+    }
+  ]
+})
+
 onMounted(() => {
   setHeaderSub('个人云与家庭云容量一览')
   ensureCapacity()
+})
+
+onBeforeUnmount(() => {
+  offToolbar()
+  setHeaderSub('')
 })
 </script>
 
 <style scoped>
 .cap-page { display: block; }
-.lede { font-size: 12.5px; line-height: 1.55; color: var(--ink-2); margin-bottom: 14px; }
+.lede { font-size: var(--fs-2); line-height: 1.55; color: var(--text-2); margin-bottom: 14px; }
 
 /* ---------- 总览区 ---------- */
 .overview {
@@ -242,19 +251,20 @@ onMounted(() => {
   align-items: center;
   gap: 22px;
   padding: 18px;
-  transition: opacity var(--dur-1, 150ms);
+  transition: opacity var(--dur-1) var(--ease);
 }
 .overview.stale { opacity: 0.55; }
 
+/* 环形：轨道 --fill-2，进度 --accent，>80% warn / >92% danger（§4.11） */
 .ring-box { position: relative; flex-shrink: 0; width: 120px; height: 120px; }
 .ring { width: 120px; height: 120px; display: block; }
-.ring-track { fill: none; stroke: rgba(14, 31, 56, 0.1); stroke-width: 10; }
+.ring-track { fill: none; stroke: var(--fill-2); stroke-width: 10; }
 .ring-fill {
   fill: none;
   stroke: var(--accent);
   stroke-width: 10;
   stroke-linecap: round;
-  transition: stroke-dashoffset var(--dur-3, 240ms) var(--ease, cubic-bezier(0.4, 0, 0.2, 1)), stroke var(--dur-1, 150ms);
+  transition: stroke-dashoffset var(--dur-3) var(--ease), stroke var(--dur-1) var(--ease);
 }
 .ring-fill.warn { stroke: var(--warn); }
 .ring-fill.danger { stroke: var(--danger); }
@@ -267,8 +277,8 @@ onMounted(() => {
   justify-content: center;
   gap: 1px;
 }
-.ring-pct { font-size: 26px; font-weight: 620; font-variant-numeric: tabular-nums; line-height: 1.1; color: var(--ink); }
-.ring-sub { font-size: 11.5px; color: var(--ink-3); }
+.ring-pct { font-size: var(--fs-7); font-weight: var(--fw-bold); font-variant-numeric: tabular-nums; line-height: 1.1; color: var(--text-1); }
+.ring-sub { font-size: var(--fs-2); color: var(--text-2); }
 
 .ov-rows { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .ov-row {
@@ -278,24 +288,22 @@ onMounted(() => {
   gap: 16px;
   min-height: 48px;
   padding: 8px 0;
-  border-bottom: 1px solid var(--line);
-  font-size: 13px;
+  border-bottom: 1px solid var(--separator);
+  font-size: var(--fs-3);
 }
 .ov-row:last-child { border-bottom: none; }
-.ov-label { color: var(--ink-2); flex-shrink: 0; }
-.ov-value { color: var(--ink); font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
-.ov-valwrap { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ov-label { color: var(--text-2); flex-shrink: 0; }
+.ov-value { color: var(--text-1); font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
 .ov-err {
   display: flex;
   align-items: center;
   gap: 8px;
   margin-top: 8px;
   padding: 8px 10px;
-  border-radius: 10px;
+  border-radius: var(--radius-m);
   background: var(--danger-soft);
-  border: 1px solid rgba(201, 51, 43, 0.16);
   color: var(--danger);
-  font-size: 12px;
+  font-size: var(--fs-2);
   line-height: 1.5;
 }
 .err-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -320,27 +328,27 @@ onMounted(() => {
   width: 28px;
   height: 28px;
   flex-shrink: 0;
-  border-radius: 9px;
+  border-radius: var(--radius-m);
   display: grid;
   place-items: center;
   background: var(--accent-soft);
   color: var(--accent);
 }
 .sc-icon .icon { width: 15px; height: 15px; }
-.sc-name { font-size: 13.5px; font-weight: 580; color: var(--ink); }
+.sc-name { font-size: var(--fs-3); font-weight: var(--fw-medium); color: var(--text-1); }
 .sc-ring { width: 64px; height: 64px; display: block; }
-.sc-track { fill: none; stroke: rgba(14, 31, 56, 0.1); stroke-width: 8; }
+.sc-track { fill: none; stroke: var(--fill-2); stroke-width: 8; }
 .sc-fill {
   fill: none;
   stroke: var(--accent);
   stroke-width: 8;
   stroke-linecap: round;
-  transition: stroke-dashoffset var(--dur-3, 240ms) var(--ease, cubic-bezier(0.4, 0, 0.2, 1)), stroke var(--dur-1, 150ms);
+  transition: stroke-dashoffset var(--dur-3) var(--ease), stroke var(--dur-1) var(--ease);
 }
 .sc-fill.warn { stroke: var(--warn); }
 .sc-fill.danger { stroke: var(--danger); }
 .scope-card .meter { width: 100%; }
-.sc-usage { font-size: 12.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.sc-usage { font-size: var(--fs-2); color: var(--text-2); font-variant-numeric: tabular-nums; }
 
 /* ---------- 使用分布条 ---------- */
 .dist { margin-top: 14px; }
@@ -348,10 +356,10 @@ onMounted(() => {
   display: flex;
   height: 8px;
   border-radius: 999px;
-  background: rgba(14, 31, 56, 0.09);
+  background: var(--fill-2);
   overflow: hidden;
 }
-.seg { display: block; height: 100%; transition: width var(--dur-3, 240ms) var(--ease, cubic-bezier(0.4, 0, 0.2, 1)); }
+.seg { display: block; height: 100%; transition: width var(--dur-3) var(--ease); }
 .seg.p { background: var(--accent); }
 .seg.f { background: var(--accent-strong); }
 .dist-legend {
@@ -359,8 +367,8 @@ onMounted(() => {
   flex-wrap: wrap;
   gap: 4px 16px;
   margin-top: 8px;
-  font-size: 11.5px;
-  color: var(--ink-2);
+  font-size: var(--fs-1);
+  color: var(--text-2);
 }
 .lg-item { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
 .lg-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
@@ -373,9 +381,9 @@ onMounted(() => {
   align-items: center;
   gap: 8px;
   margin: 18px 0 8px;
-  font-size: 13px;
-  font-weight: 620;
-  color: var(--ink-2);
+  font-size: var(--fs-3);
+  font-weight: var(--fw-semibold);
+  color: var(--text-2);
 }
 .sec-title::before {
   content: '';
@@ -386,7 +394,7 @@ onMounted(() => {
   flex-shrink: 0;
 }
 
-/* ---------- 骨架 ---------- */
+/* ---------- 骨架（§5.2 统一 shimmer：--fill-2 底 + --fill-1 高光带） ---------- */
 .cap-skel {
   display: flex;
   align-items: center;
@@ -398,13 +406,13 @@ onMounted(() => {
   height: 120px;
   flex-shrink: 0;
   border-radius: 50%;
-  border: 10px solid rgba(14, 31, 56, 0.07);
+  border: 10px solid var(--fill-2);
 }
 .skel-lines { flex: 1; display: flex; flex-direction: column; gap: 12px; }
 .skel-line {
   height: 12px;
   border-radius: 6px;
-  background: linear-gradient(90deg, rgba(14, 31, 56, 0.06) 25%, rgba(14, 31, 56, 0.12) 37%, rgba(14, 31, 56, 0.06) 63%);
+  background: linear-gradient(90deg, var(--fill-2) 25%, var(--fill-1) 37%, var(--fill-2) 63%);
   background-size: 400% 100%;
   animation: cap-shimmer 1.2s ease-in-out infinite;
 }
@@ -413,11 +421,8 @@ onMounted(() => {
   to { background-position: 0 0; }
 }
 
-.spin { animation: cap-spin 0.9s linear infinite; }
-@keyframes cap-spin { to { transform: rotate(360deg); } }
-
-/* ---------- 响应式 ---------- */
-@media (max-width: 720px) {
+/* ---------- 响应式（720 档并入 768，§7.1） ---------- */
+@media (max-width: 768px) {
   .overview { flex-direction: column; align-items: stretch; gap: 14px; }
   .ring-box { align-self: center; }
   .scope-grid { grid-template-columns: 1fr; }
@@ -427,8 +432,8 @@ onMounted(() => {
   .ring-fill,
   .sc-fill,
   .seg { transition: none; }
-  .skel-line { animation: none; }
-  .spin { animation: none; }
+  /* §8.3：shimmer 依赖初始帧，reduce 下补静态 --fill-2 块 */
+  .skel-line { animation: none; background: var(--fill-2); }
   .overview { transition: none; }
 }
 </style>

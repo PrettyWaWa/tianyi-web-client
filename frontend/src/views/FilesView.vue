@@ -1,126 +1,79 @@
 <template>
-  <div class="page-body files" @click="onPanelClick" @contextmenu="onContextMenu">
-    <!-- 顶部：范围切换（个人云 / 家庭云）+ 面包屑；≤640 自动折成两行，避免窄屏挤压/溢出 -->
-    <div class="file-bar">
-      <div class="scope-switch" role="tablist" aria-label="文件范围">
-        <button
-          v-for="(s, i) in SCOPES"
-          :key="s.id"
-          :ref="(el) => setTabEl(el, i)"
-          :id="`scope-tab-${s.id}`"
-          type="button"
-          role="tab"
-          class="scope-tab"
-          :class="{ on: scope === s.id }"
-          :aria-selected="scope === s.id"
-          :tabindex="scope === s.id ? 0 : -1"
-          aria-controls="file-panel"
-          @click="switchScope(s.id)"
-          @keydown="onTabKey($event, i)"
-        >{{ s.label }}</button>
-      </div>
-
-      <!-- 面包屑行：28px、无边框 -->
-      <nav class="crumbs-row" aria-label="当前位置">
-        <template v-for="(c, i) in crumbItems" :key="c.key">
-          <svg v-if="i > 0" class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
-          <span v-if="c.ellipsis" class="crumb-ellipsis" :title="c.title" aria-hidden="true">…</span>
-          <button
-            v-else
-            type="button"
-            class="crumb"
-            :class="{ current: c.current }"
-            :aria-current="c.current ? 'page' : undefined"
-            @click="go(c.index)"
-          >{{ c.name }}</button>
-        </template>
-
-        <span class="crumbs-spacer"></span>
-
-        <button
-          type="button"
-          class="crumb-action upload-btn ghost"
-          :disabled="loading"
-          title="上传文件到当前目录"
-          aria-label="上传文件"
-          @click="pickUploadFiles"
-        >
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M12 16V4m0 0 4 4m-4-4-4 4M4 20h16" />
-          </svg>
-          <span class="up-text">上传</span>
-        </button>
-        <input ref="uploadInputRef" type="file" multiple hidden @change="onUploadPick" />
-
-        <button
-          type="button"
-          class="crumb-action new-folder ghost"
-          :disabled="loading"
-          title="新建文件夹"
-          aria-label="新建文件夹"
-          @click="openMkdirDialog"
-        >
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M3.5 7.5A2.5 2.5 0 0 1 6 5h3.2c.6 0 1.2.25 1.7.7l1.1 1.1c.2.2.5.3.8.3H18a2.5 2.5 0 0 1 2.5 2.5v6.9A2.5 2.5 0 0 1 18 19H6a2.5 2.5 0 0 1-2.5-2.5z" />
-            <path d="M12 11v4M10 13h4" />
-          </svg>
-          <span class="nf-text">新建文件夹</span>
-        </button>
-
-        <button
-          type="button"
-          class="crumb-refresh ghost"
-          :disabled="loading"
-          title="刷新"
-          aria-label="刷新"
-          @click="reload"
-        >
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v4h-4" />
-          </svg>
-        </button>
-      </nav>
-    </div>
+  <div ref="rootEl" class="page-body files" @click="onPanelClick" @contextmenu="onContextMenu">
+    <!-- 隐藏文件选择器（上传入口在工具栏，经 shell registerToolbar 注入） -->
+    <input ref="uploadInputRef" type="file" multiple hidden @change="onUploadPick" />
 
     <div v-if="error" class="notice error" role="alert">
       <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
         <circle cx="12" cy="12" r="9" />
         <path d="M12 7.5v5.5M12 16.5h.01" />
       </svg>
-      <span>{{ error }}</span>
+      <span class="notice-text">{{ error }}</span>
+      <button type="button" class="ghost sm notice-retry" @click="reload">重试</button>
     </div>
     <div v-else-if="auth && auth.message && !auth.logged_in" class="notice">{{ auth.message }}</div>
 
     <div id="file-panel" class="content" role="tabpanel" :aria-labelledby="`scope-tab-${scope}`">
+      <!-- 加载骨架：列表 6 行 / 网格 8 卡（shimmer 统一） -->
       <template v-if="loading">
-        <div class="cols"><span></span><span class="col-name">名称</span><span class="col-size">大小</span><span class="col-time">修改时间</span></div>
-        <div class="skeleton" aria-hidden="true">
-          <div v-for="n in 5" :key="n" class="sk-row">
-            <span class="sk sk-ic"></span>
-            <span class="sk sk-name" :style="{ width: 28 + ((n * 17) % 34) + '%' }"></span>
-            <span class="sk sk-meta"></span>
-            <span class="sk sk-time"></span>
+        <template v-if="viewMode === 'list'">
+          <div class="cols"><span></span><span class="col-name">名称</span><span class="col-size">大小</span><span class="col-time">修改时间</span></div>
+          <div class="skeleton" role="status" aria-label="正在加载">
+            <div v-for="n in 6" :key="n" class="sk-row">
+              <span class="sk sk-ic"></span>
+              <span class="sk sk-name" :style="{ width: 28 + ((n * 17) % 34) + '%' }"></span>
+              <span class="sk sk-meta"></span>
+              <span class="sk sk-time"></span>
+            </div>
+          </div>
+        </template>
+        <div v-else class="grid sk-grid" role="status" aria-label="正在加载">
+          <div v-for="n in 8" :key="n" class="sk-card">
+            <span class="sk sk-ic-lg"></span>
+            <span class="sk sk-line"></span>
+            <span class="sk sk-meta-sm"></span>
           </div>
         </div>
       </template>
 
+      <!-- 数据就绪：列表 / 网格双视图（同一套 data-id 定位与事件委托） -->
       <template v-else-if="entries.length">
-        <div class="cols"><span></span><span class="col-name">名称</span><span class="col-size">大小</span><span class="col-time">修改时间</span></div>
-        <div class="list" role="list">
+        <template v-if="viewMode === 'list'">
+          <div class="cols"><span></span><span class="col-name">名称</span><span class="col-size">大小</span><span class="col-time">修改时间</span></div>
+          <div class="list" role="list">
+            <div
+              v-for="f in entries" :key="f.id"
+              class="row" :class="{ selected: selected === f.id }"
+              :data-id="f.id"
+              role="listitem" tabindex="0"
+              @dblclick="open(f)" @keydown="onRowKeydown($event, f)"
+            >
+              <svg class="ficon" :class="{ dir: f.is_dir }" viewBox="0 0 24 24" aria-hidden="true">
+                <path v-if="f.is_dir" d="M3.5 7.5A2.5 2.5 0 0 1 6 5h3.2c.6 0 1.2.25 1.7.7l1.1 1.1c.2.2.5.3.8.3H18a2.5 2.5 0 0 1 2.5 2.5v6.9A2.5 2.5 0 0 1 18 19H6a2.5 2.5 0 0 1-2.5-2.5z" />
+                <path v-else d="M13.5 3H6.5A2.5 2.5 0 0 0 4 5.5v13A2.5 2.5 0 0 0 6.5 21h11a2.5 2.5 0 0 0 2.5-2.5V9.5zM13.5 3v5a1.5 1.5 0 0 0 1.5 1.5h5" />
+              </svg>
+              <span class="name" :title="f.name">{{ f.name }}</span>
+              <span class="size">{{ f.is_dir ? '—' : formatBytes(f.size) }}</span>
+              <span class="time">{{ f.modified || '—' }}</span>
+            </div>
+          </div>
+        </template>
+        <div v-else class="grid" role="list">
           <div
             v-for="f in entries" :key="f.id"
-            class="row" :class="{ selected: selected === f.id }"
+            class="card" :class="{ selected: selected === f.id }"
             :data-id="f.id"
             role="listitem" tabindex="0"
             @dblclick="open(f)" @keydown="onRowKeydown($event, f)"
           >
-            <svg class="ficon" :class="{ dir: f.is_dir }" viewBox="0 0 24 24" aria-hidden="true">
-              <path v-if="f.is_dir" d="M3.5 7.5A2.5 2.5 0 0 1 6 5h3.2c.6 0 1.2.25 1.7.7l1.1 1.1c.2.2.5.3.8.3H18a2.5 2.5 0 0 1 2.5 2.5v6.9A2.5 2.5 0 0 1 18 19H6a2.5 2.5 0 0 1-2.5-2.5z" />
-              <path v-else d="M13.5 3H6.5A2.5 2.5 0 0 0 4 5.5v13A2.5 2.5 0 0 0 6.5 21h11a2.5 2.5 0 0 0 2.5-2.5V9.5zM13.5 3v5a1.5 1.5 0 0 0 1.5 1.5h5" />
-            </svg>
-            <span class="name" :title="f.name">{{ f.name }}</span>
-            <span class="size">{{ f.is_dir ? '—' : formatBytes(f.size) }}</span>
-            <span class="time">{{ f.modified || '—' }}</span>
+            <span class="card-ic">
+              <svg class="ficon-lg" :class="{ dir: f.is_dir }" viewBox="0 0 24 24" aria-hidden="true">
+                <path v-if="f.is_dir" d="M3.5 7.5A2.5 2.5 0 0 1 6 5h3.2c.6 0 1.2.25 1.7.7l1.1 1.1c.2.2.5.3.8.3H18a2.5 2.5 0 0 1 2.5 2.5v6.9A2.5 2.5 0 0 1 18 19H6a2.5 2.5 0 0 1-2.5-2.5z" />
+                <path v-else d="M13.5 3H6.5A2.5 2.5 0 0 0 4 5.5v13A2.5 2.5 0 0 0 6.5 21h11a2.5 2.5 0 0 0 2.5-2.5V9.5zM13.5 3v5a1.5 1.5 0 0 0 1.5 1.5h5" />
+              </svg>
+            </span>
+            <span class="card-name" :title="f.name">{{ f.name }}</span>
+            <span class="card-meta">{{ f.is_dir ? '文件夹' : formatBytes(f.size) }}</span>
           </div>
         </div>
       </template>
@@ -140,7 +93,7 @@
       <span class="hint-2">右键文件可重命名、移动、复制、删除或下载</span>
     </footer>
 
-    <!-- ≤768 浮动选中条：贴底，不占布局流 -->
+    <!-- ≤768 浮动选中条：贴底，不占布局流（列表/网格通用） -->
     <div v-if="selectedEntry" class="sel-float">
       <div class="sf-info">
         <span class="sf-name" :title="selectedEntry.name">{{ selectedEntry.name }}</span>
@@ -372,10 +325,13 @@ import { fileActions, openDrawer, closeDrawer } from '../plugins/registry'
 import { toast as pushToast } from '../store/toast'
 import { refreshCapacity } from '../store/capacity'
 import { uploadStore, addUploadFiles } from '../store/upload'
-import { clearEscFallback, pushEsc, setHeaderSub, setEscFallback } from '../store/shell'
+import { clearEscFallback, pushEsc, registerToolbar, setHeaderSub, setEscFallback } from '../store/shell'
 import MoreMenu from '../components/MoreMenu.vue'
 
 defineProps({ auth: Object })
+
+// 视图滚动恢复（模块级，跨视图切换保留；仅同 scope 同目录时恢复，防止闪跳）
+let savedScroll = { top: 0, scope: 'personal', parentId: '-11' }
 
 // 两个独立文件范围：存储融合只合并容量，家庭云文件仍独立
 // personal 根目录 parent_id '-11'；family 根目录 parent_id ''（字符串 id，勿写数字）
@@ -398,6 +354,30 @@ const linkLoading = ref(false)
 const copied = ref(false)
 const linkInputEl = ref(null)
 const crumbs = ref([rootCrumb('personal')])
+const rootEl = ref(null)
+
+// ---- 列表 / 网格双视图：持久化 ty.files.view，默认 'list'，仅切展示层不触发 reload ----
+const VIEW_MODE_KEY = 'ty.files.view'
+function readViewMode() {
+  try {
+    const v = localStorage.getItem(VIEW_MODE_KEY)
+    return v === 'grid' ? 'grid' : 'list'
+  } catch {
+    return 'list'
+  }
+}
+const viewMode = ref(readViewMode())
+function setViewMode(next) {
+  if (next === viewMode.value) return
+  viewMode.value = next
+  try {
+    localStorage.setItem(VIEW_MODE_KEY, next)
+  } catch {
+    /* 忽略隐私模式写入失败 */
+  }
+  // 两种布局行数不对位，切换后滚动归零；选中 id 保持
+  if (rootEl.value) rootEl.value.scrollTop = 0
+}
 
 // ---- 文件操作弹窗状态（新建 / 重命名 / 删除 / 移动·复制）----
 const dialog = ref(null)
@@ -406,13 +386,14 @@ const dialogError = ref('')
 const nameInput = ref('')
 const nameInputEl = ref(null)
 let offDialogEsc = null
+let lastDialogTrigger = null
 // 移动/复制：弹窗内独立浏览目标目录
 const browseCrumbs = ref([])
 const browseEntries = ref([])
 const browseLoading = ref(false)
 let browseSeq = 0
 
-// ---- 上传：工具条选择文件 + 拖拽到页面任意位置上传到当前目录 ----
+// ---- 上传：工具栏选择文件 + 拖拽到页面任意位置上传到当前目录 ----
 const uploadInputRef = ref(null)
 const dragOver = ref(false)
 let dragDepth = 0
@@ -566,6 +547,7 @@ const menuActions = computed(() => {
 const ctxEl = ref(null)
 const ctxMenu = ref(null)
 let offCtxEsc = null
+let lastCtxTrigger = null
 
 function entryMenuItems(entry) {
   const base = menuActions.value
@@ -595,12 +577,19 @@ function onCtxDocDown(e) {
 
 function closeContextMenu() {
   if (!ctxMenu.value) return
+  // 关闭后焦点还原到触发行（§8.1）：仅当焦点仍在菜单内或落在默认位置时回触发元素
+  const ae = document.activeElement
+  const inMenu = ctxEl.value && ae && ctxEl.value.contains(ae)
+  const trigger = lastCtxTrigger
+  lastCtxTrigger = null
+  const shouldRestore = (!ae || ae === document.body || inMenu) && trigger && trigger.isConnected
   ctxMenu.value = null
   document.removeEventListener('mousedown', onCtxDocDown, true)
   document.removeEventListener('scroll', closeContextMenu, true)
   window.removeEventListener('resize', closeContextMenu)
   window.removeEventListener('blur', closeContextMenu)
   if (offCtxEsc) { offCtxEsc(); offCtxEsc = null }
+  if (shouldRestore) trigger.focus({ preventScroll: true })
 }
 
 function onContextMenu(e) {
@@ -608,9 +597,10 @@ function onContextMenu(e) {
   const t = e.target
   if (!t || !t.closest) return
   if (t.closest('input, textarea, [contenteditable="true"]')) return
-  const rowEl = t.closest('.row')
-  if (rowEl) {
-    const entry = entries.value.find((x) => x.id === rowEl.dataset.id)
+  // 列表行 / 网格卡统一用 data-id 定位（双视图共用同一套委托逻辑）
+  const entryEl = t.closest('[data-id]')
+  if (entryEl) {
+    const entry = entries.value.find((x) => x.id === entryEl.dataset.id)
     if (!entry) return
     e.preventDefault()
     openEntryContextMenu(entry, e.clientX, e.clientY)
@@ -650,6 +640,8 @@ function onRowKeydown(e, f) {
 function openContextMenu(x, y, items, entryId) {
   closeContextMenu()
   if (!items.length) return
+  const ae = document.activeElement
+  lastCtxTrigger = ae && typeof ae.focus === 'function' ? ae : null
   ctxMenu.value = { x, y, items, entryId }
   document.addEventListener('mousedown', onCtxDocDown, true)
   document.addEventListener('scroll', closeContextMenu, true)
@@ -719,9 +711,7 @@ function clearSelection() {
 }
 
 // --- 范围切换（个人云 / 家庭云）---
-// 分段切换控件：roving tabindex + ←/→/Home/End，Enter/Space 由原生 button 触发 click
-const tabEls = []
-function setTabEl(el, i) { tabEls[i] = el }
+// 分段切换控件（渲染在壳层工具栏）：roving tabindex + ←/→/Home/End，焦点经元素 id 定位
 function switchScope(next) {
   if (next === scope.value) return
   scope.value = next
@@ -729,7 +719,7 @@ function switchScope(next) {
   // reload() 内会 clearSelection()（清选中 + 直链，并使在途直链请求失效）、清 error、作废旧列表请求
   reload()
 }
-function onTabKey(e, i) {
+function onScopeTabKey(e, i) {
   const n = SCOPES.length
   let next = -1
   if (e.key === 'ArrowRight') next = (i + 1) % n
@@ -739,7 +729,7 @@ function onTabKey(e, i) {
   if (next < 0 || next === i) return
   e.preventDefault()
   switchScope(SCOPES[next].id)
-  nextTick(() => tabEls[next]?.focus?.())
+  nextTick(() => document.getElementById(`scope-tab-${SCOPES[next].id}`)?.focus?.())
 }
 
 async function reload() {
@@ -771,9 +761,20 @@ onMounted(() => {
   window.addEventListener('dragleave', onWindowDragLeave)
   window.addEventListener('drop', onWindowDrop)
   window.addEventListener('keydown', onDragKey)
+  // 同 scope 同目录时恢复离开前的滚动位置
+  nextTick(() => {
+    if (
+      rootEl.value &&
+      savedScroll.scope === scope.value &&
+      savedScroll.parentId === parentId.value &&
+      savedScroll.top > 0
+    ) {
+      rootEl.value.scrollTop = savedScroll.top
+    }
+  })
 })
 
-// 上传完成时静默刷新当前目录（不打断选中/滚动）；上传目标固定为个人云根目录
+// 上传完成时静默刷新当前目录（不打断选中/滚动）
 let pendingSoftReload = false
 async function softReload() {
   if (loading.value) {
@@ -811,12 +812,79 @@ watch(loading, (v) => {
   }
 })
 
+// ---- 工具栏注册：域切换 + 面包屑（左）、上传/新建文件夹/视图切换/刷新（右）----
+const offToolbar = registerToolbar({
+  left: [
+    {
+      type: 'seg',
+      ariaLabel: '文件范围',
+      options: SCOPES.map((s) => ({ id: s.id, label: s.label, text: s.label })),
+      current: () => scope.value,
+      onSelect: switchScope,
+      onTabKey: onScopeTabKey
+    },
+    { type: 'crumbs', items: () => crumbItems.value, onGo: go }
+  ],
+  right: [
+    {
+      type: 'button',
+      id: 'upload',
+      label: '上传',
+      primary: true,
+      icon: ['M12 16V4m0 0 4 4m-4-4-4 4M4 20h16'],
+      disabled: () => loading.value,
+      run: () => pickUploadFiles()
+    },
+    {
+      type: 'button',
+      id: 'new-folder',
+      label: '新建文件夹',
+      extra: true,
+      icon: [
+        'M3.5 7.5A2.5 2.5 0 0 1 6 5h3.2c.6 0 1.2.25 1.7.7l1.1 1.1c.2.2.5.3.8.3H18a2.5 2.5 0 0 1 2.5 2.5v6.9A2.5 2.5 0 0 1 18 19H6a2.5 2.5 0 0 1-2.5-2.5z',
+        'M12 11v4M10 13h4'
+      ],
+      disabled: () => loading.value,
+      run: () => openMkdirDialog()
+    },
+    {
+      type: 'seg',
+      extra: true,
+      press: true,
+      ariaLabel: '视图切换',
+      options: [
+        { id: 'list', label: '列表视图', icon: ['M4 6h16M4 12h16M4 18h16'] },
+        { id: 'grid', label: '网格视图', icon: ['M4 5h6v6H4zM14 5h6v6h-6zM4 13h6v6H4zM14 13h6v6h-6z'] }
+      ],
+      current: () => viewMode.value,
+      onSelect: setViewMode
+    },
+    {
+      type: 'button',
+      id: 'refresh',
+      label: '刷新',
+      iconOnly: true,
+      icon: ['M20 12a8 8 0 1 1-2.3-5.6M20 4v4h-4'],
+      disabled: () => loading.value,
+      spinning: () => loading.value,
+      run: () => reload()
+    }
+  ]
+})
+
 onBeforeUnmount(() => {
   listSeq++
   linkSeq++
   browseSeq++
+  // 记录离开时的滚动位置（仅同 scope 同目录时下次恢复）
+  savedScroll = {
+    top: rootEl.value?.scrollTop || 0,
+    scope: scope.value,
+    parentId: parentId.value
+  }
   if (copyTimer) clearTimeout(copyTimer)
   if (offDialogEsc) { offDialogEsc(); offDialogEsc = null }
+  offToolbar()
   setHeaderSub('')
   clearEscFallback(clearSelection)
   window.removeEventListener('dragenter', onWindowDragEnter)
@@ -849,15 +917,15 @@ function select(f) {
   clearLink()
 }
 
-// 列表区域统一处理点击：行内点击=选中（快速两次=进入目录）；行外点击=沿用上一次点击行的双击意图
+// 列表/网格区域统一处理点击：行内点击=选中（快速两次=进入目录）；行外点击=沿用上一次点击行的双击意图
 function onPanelClick(e) {
   if (dialog.value) return
   const t = e.target
   if (!t || !t.closest) return
-  const rowEl = t.closest('.row')
+  const entryEl = t.closest('[data-id]')
   const now = Date.now()
-  if (rowEl) {
-    const id = rowEl.dataset.id
+  if (entryEl) {
+    const id = entryEl.dataset.id
     const f = entries.value.find(x => x.id === id)
     if (!f) return
     const dbl = lastPick.id === id && now - lastPick.at < 450
@@ -869,7 +937,7 @@ function onPanelClick(e) {
     select(f)
     return
   }
-  // 其余交互控件（范围切换/面包屑/刷新/选中条按钮/链接）不参与双击判定
+  // 其余交互控件（工具栏/面包屑/选中条按钮/链接）不参与双击判定
   if (t.closest('button, a, input, [role="menu"]')) return
   // 第二次点击落到被下推后的列头/空白/选中条：仍视作对上一次点击行的双击
   if (lastPick.id && now - lastPick.at < 450) {
@@ -922,8 +990,10 @@ function onMenuAction(action) {
   }
 }
 
-// ---- 弹窗：打开 / 关闭 / 焦点管理 ----
+// ---- 弹窗：打开 / 关闭 / 焦点管理（关闭后焦点还原到触发元素）----
 function openDialog(cfg) {
+  const ae = document.activeElement
+  lastDialogTrigger = ae && typeof ae.focus === 'function' ? ae : null
   dialogError.value = ''
   dialogBusy.value = false
   dialog.value = cfg
@@ -942,6 +1012,8 @@ function openDialog(cfg) {
 function closeDialog() {
   if (dialogBusy.value) return
   const wasLink = dialog.value?.type === 'link'
+  const trigger = lastDialogTrigger
+  lastDialogTrigger = null
   dialog.value = null
   dialogError.value = ''
   if (offDialogEsc) { offDialogEsc(); offDialogEsc = null }
@@ -956,6 +1028,9 @@ function closeDialog() {
     copied.value = false
     directUrl.value = ''
     if (copyTimer) { clearTimeout(copyTimer); copyTimer = null }
+  }
+  if (trigger && trigger.isConnected) {
+    nextTick(() => trigger.focus?.({ preventScroll: true }))
   }
 }
 
@@ -1150,229 +1225,27 @@ watch(selectedEntry, (entry) => {
 <style scoped>
 .files { display: flex; flex-direction: column; position: relative; }
 
-/* 顶部工具条：范围切换 + 面包屑；与内容间距 10 */
-.file-bar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  margin-bottom: 10px;
-  flex-shrink: 0;
-}
-
-/* 范围切换：L2 内嵌容器（白 .42 + 1px line + r10），选中项 L3 白底 + 微阴影 */
-.scope-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  height: 30px;
-  padding: 2px;
-  flex-shrink: 0;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.42);
-}
-.scope-tab {
-  height: 24px;
-  padding: 0 10px;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
-  box-shadow: none;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--ink-3);
-  line-height: 1;
-  transition: background var(--dur-1, 150ms), color var(--dur-1, 150ms), box-shadow var(--dur-1, 150ms);
-}
-.scope-tab:hover { background: rgba(255, 255, 255, 0.62); color: var(--ink); }
-.scope-tab.on {
-  background: #fff;
-  color: var(--ink);
-  font-weight: 620;
-  box-shadow: 0 1px 3px rgba(14, 31, 56, 0.12);
-}
-.scope-tab.on:hover { background: #fff; }
-.scope-tab:focus-visible { box-shadow: 0 0 0 2px rgba(11, 99, 246, 0.35); }
-
-/* 面包屑行：高 28、无边框 */
-.crumbs-row {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  flex: 1;
-  min-width: 0;
-  min-height: 28px;
-  flex-shrink: 1;
-}
-.crumbs-spacer { flex: 1; min-width: 8px; }
-.crumb {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 100%;
-  border: none;
-  background: transparent;
-  padding: 2px 4px;
-  border-radius: 7px;
-  font-size: 12.5px;
-  color: var(--ink-2);
-  line-height: 1.4;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.crumb:hover { background: rgba(255, 255, 255, 0.5); border-color: transparent; color: var(--ink); }
-.crumb.current { color: var(--ink); font-weight: 620; cursor: default; }
-.crumb.current:hover { background: transparent; }
-.crumb-ellipsis { font-size: 12.5px; color: var(--ink-3); padding: 0 2px; }
-.chev { width: 12px; height: 12px; fill: none; stroke: var(--ink-3); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
-.crumb-refresh {
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  justify-content: center;
-  border-radius: 8px;
-  border-color: transparent;
-  background: transparent;
-}
-.crumb-refresh:hover { background: rgba(255, 255, 255, 0.55); }
-.crumb-refresh .icon { width: 15px; height: 15px; }
-.new-folder,
-.upload-btn {
-  height: 28px;
-  padding: 0 8px;
-  gap: 4px;
-  flex-shrink: 0;
-  border-radius: 8px;
-  border-color: transparent;
-  background: transparent;
-  font-size: 12px;
-  color: var(--ink-2);
-}
-.new-folder:hover,
-.upload-btn:hover { background: rgba(255, 255, 255, 0.55); color: var(--ink); }
-.new-folder .icon,
-.upload-btn .icon { width: 15px; height: 15px; }
-
-/* 右键菜单（Teleport 到 body） */
-.ctx-menu {
-  position: fixed;
-  z-index: 9;
-  min-width: 168px;
-  padding: 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  border-radius: 12px;
-  background: #fff;
-  border: 1px solid var(--line);
-  box-shadow: 0 12px 34px rgba(24, 44, 84, 0.18), 0 2px 6px rgba(14, 31, 56, 0.06);
-  animation: ctx-in 130ms cubic-bezier(0.4, 0, 0.2, 1);
-}
-.ctx-item {
-  justify-content: flex-start;
-  width: 100%;
-  min-height: 32px;
-  padding: 0 10px;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
-  box-shadow: none;
-  font-size: 12.5px;
-  color: var(--ink);
-}
-.ctx-item:hover,
-.ctx-item:focus-visible {
-  background: var(--accent-soft);
-  color: var(--accent-strong);
-  border-color: transparent;
-  outline: none;
-}
-.ctx-item.danger { color: var(--danger); }
-.ctx-item.danger:hover,
-.ctx-item.danger:focus-visible { background: var(--danger-soft); color: var(--danger); }
-.ctx-sep { height: 1px; margin: 4px 6px; background: var(--line); }
-@keyframes ctx-in {
-  from { opacity: 0; transform: translateY(-4px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-@media (pointer: coarse) {
-  .ctx-item { min-height: 44px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .ctx-menu { animation: none; }
-}
-
-/* 拖拽上传遮罩（Teleport 到 body） */
-.drop-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 8;
-  display: grid;
-  place-items: center;
-  padding: 24px;
-  background: rgba(235, 243, 255, 0.72);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
-  pointer-events: none;
-}
-.drop-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  max-width: min(420px, 86vw);
-  padding: 34px 48px 32px;
-  border-radius: 22px;
-  border: 1.5px dashed rgba(11, 99, 246, 0.5);
-  background: rgba(255, 255, 255, 0.9);
-  box-shadow: 0 24px 60px rgba(24, 44, 84, 0.18);
-  text-align: center;
-  animation: drop-pop 180ms cubic-bezier(0.4, 0, 0.2, 1);
-}
-.drop-ic {
-  width: 52px;
-  height: 52px;
-  border-radius: 16px;
-  display: grid;
-  place-items: center;
-  margin-bottom: 6px;
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-.drop-ic svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.drop-title { font-size: 16px; font-weight: 620; color: var(--ink); }
-.drop-sub { font-size: 12.5px; color: var(--ink-2); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@keyframes drop-pop {
-  from { opacity: 0; transform: scale(0.97); }
-  to { opacity: 1; transform: scale(1); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .drop-card { animation: none; }
-}
-
-/* ≤768 浮动选中条（桌面端操作统一收进右键菜单，不占列表空间） */
-.sel-float {
-  display: none;
-}
-
+/* 顶部提示条 */
 .notice {
   margin-bottom: 10px;
   padding: 9px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-m);
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: var(--fs-2);
   line-height: 1.5;
   background: var(--accent-soft);
   color: var(--accent-strong);
-  border: 1px solid rgba(11, 99, 246, 0.14);
 }
-.notice.error { background: var(--danger-soft); color: var(--danger); border-color: rgba(201, 51, 43, 0.16); }
-.notice .icon { margin-top: 1px; }
+.notice.error { background: var(--danger-soft); color: var(--danger); }
+.notice .icon { margin-top: 1px; flex-shrink: 0; }
+.notice-text { flex: 1; min-width: 0; }
+.notice-retry { flex-shrink: 0; height: 26px; padding: 0 10px; font-size: var(--fs-2); }
 
 .content { flex: 1 0 auto; display: flex; flex-direction: column; padding-top: 2px; }
 
+/* ---- 列表视图：行高 40（coarse 48），无斑马纹 ---- */
 .cols, .row, .sk-row {
   display: grid;
   grid-template-columns: 22px minmax(0, 1fr) 92px 148px;
@@ -1382,34 +1255,34 @@ watch(selectedEntry, (entry) => {
 .cols {
   margin: 0 0 6px;
   padding: 0 12px 8px;
-  font-size: 11.5px;
-  font-weight: 550;
-  color: var(--ink-3);
+  font-size: var(--fs-1);
+  font-weight: var(--fw-medium);
+  color: var(--text-3);
   letter-spacing: 0.02em;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--separator);
 }
 .col-size, .col-time { text-align: right; }
 
 .list { padding: 0 0 4px; }
 .row {
-  height: 42px;
+  height: 40px;
   padding: 0 12px;
-  border-radius: 9px;
+  border-radius: var(--radius-s);
   cursor: default;
   user-select: none;
-  transition: background var(--dur-1, 150ms);
+  transition: background var(--dur-1) var(--ease);
   outline: none;
 }
-.row:hover { background: rgba(255, 255, 255, 0.48); }
-.row:focus-visible { box-shadow: inset 0 0 0 2px rgba(11, 99, 246, 0.4); }
-.row.selected { background: var(--accent-soft); box-shadow: inset 0 0 0 1px rgba(11, 99, 246, 0.14); }
-.row.selected .name { font-weight: 550; }
+.row:hover { background: var(--fill-1); }
+.row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.row.selected { background: var(--fill-selected); }
+.row.selected:hover { background: var(--accent-soft-2); }
 
 .ficon {
   width: 18px;
   height: 18px;
   fill: none;
-  stroke: var(--ink-3);
+  stroke: var(--text-3);
   stroke-width: 1.6;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -1417,18 +1290,103 @@ watch(selectedEntry, (entry) => {
 .ficon.dir { stroke: var(--accent); fill: var(--accent-soft); }
 .row.selected .ficon { stroke: var(--accent); }
 
-.name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
-.size, .time { text-align: right; font-size: 12px; color: var(--ink-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-3);
+  font-weight: var(--fw-medium);
+  color: var(--text-1);
+}
+.size, .time {
+  text-align: right;
+  font-size: var(--fs-2);
+  color: var(--text-2);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 
+/* ---- 网格视图：auto-fill minmax(120px)，图标占位无缩略图 ---- */
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: var(--sp-3);
+  padding: 2px 0 4px;
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: var(--sp-3);
+  border-radius: var(--radius-m);
+  cursor: default;
+  user-select: none;
+  text-align: center;
+  transition: background var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease);
+  outline: none;
+}
+.card:hover { background: var(--fill-1); box-shadow: var(--shadow-1); }
+.card:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.card.selected { background: var(--fill-selected); box-shadow: inset 0 0 0 1px var(--accent); }
+.card-ic { height: 72px; display: grid; place-items: center; }
+.ficon-lg {
+  width: 40px;
+  height: 40px;
+  fill: none;
+  stroke: var(--text-2);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.ficon-lg.dir { stroke: var(--accent); fill: var(--accent-soft); }
+.card.selected .ficon-lg.dir { fill: var(--accent-soft-2); }
+.card-name {
+  max-width: 100%;
+  font-size: var(--fs-2);
+  font-weight: var(--fw-medium);
+  color: var(--text-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.card-meta { font-size: var(--fs-1); color: var(--text-3); font-variant-numeric: tabular-nums; }
+
+/* ---- 骨架：shimmer 统一（reduced-motion 由 global.css 兜底为静态） ---- */
 .skeleton { padding: 2px 0; }
-.sk-row { height: 42px; padding: 0 12px; }
-.sk { display: block; height: 9px; border-radius: 6px; background: rgba(14, 31, 56, 0.09); animation: pulse 1.5s ease-in-out infinite; }
+.sk-row { height: 40px; padding: 0 12px; }
+.sk {
+  display: block;
+  height: 9px;
+  border-radius: 6px;
+  background-color: var(--fill-2);
+  background-image: linear-gradient(90deg, var(--fill-2) 25%, var(--fill-1) 37%, var(--fill-2) 63%);
+  background-size: 400% 100%;
+  background-repeat: no-repeat;
+  animation: shimmer 1.2s linear infinite;
+}
 .sk-ic { width: 18px; height: 18px; border-radius: 6px; }
 .sk-name { max-width: 100%; }
 .sk-meta { width: 48px; justify-self: end; }
 .sk-time { width: 92px; justify-self: end; }
-@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.42; } }
+.sk-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: var(--sp-3);
+  border-radius: var(--radius-m);
+}
+.sk-ic-lg { width: 72px; height: 72px; border-radius: var(--radius-m); }
+.sk-line { width: 72%; }
+.sk-meta-sm { width: 40%; height: 7px; }
+@keyframes shimmer {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
 
+/* ---- 空态 ---- */
 .empty {
   flex: 1;
   min-height: 220px;
@@ -1440,17 +1398,129 @@ watch(selectedEntry, (entry) => {
   text-align: center;
 }
 .empty-icon {
-  width: 46px;
-  height: 46px;
-  border-radius: 14px;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-m);
   display: grid;
   place-items: center;
-  background: rgba(255, 255, 255, 0.5);
-  border: 1px solid var(--line);
+  background: var(--fill-2);
 }
-.empty-icon svg { width: 22px; height: 22px; fill: none; stroke: var(--ink-3); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
-.empty-title { margin-top: 12px; font-size: 13.5px; font-weight: 550; }
-.empty-sub { margin-top: 4px; font-size: 12px; color: var(--ink-3); }
+.empty-icon svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: var(--text-3);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.empty-title { margin-top: 12px; font-size: var(--fs-4); font-weight: var(--fw-medium); color: var(--text-1); }
+.empty-sub { margin-top: 4px; font-size: var(--fs-2); color: var(--text-3); }
+
+/* ---- 右键菜单（Teleport 到 body）：macOS 菜单语义，accent 填充白字 ---- */
+.ctx-menu {
+  position: fixed;
+  z-index: 30;
+  min-width: 180px;
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-radius: var(--radius-m);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-brd);
+  backdrop-filter: blur(20px) saturate(1.2);
+  -webkit-backdrop-filter: blur(20px) saturate(1.2);
+  box-shadow: var(--shadow-window);
+  animation: ctx-in var(--dur-1) var(--ease);
+}
+.ctx-item {
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 30px;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--radius-s);
+  background: transparent;
+  box-shadow: none;
+  font-size: var(--fs-3);
+  color: var(--text-1);
+}
+.ctx-item:hover,
+.ctx-item:focus-visible {
+  background: var(--accent);
+  color: #fff;
+  border-color: transparent;
+  outline: none;
+}
+.ctx-item.danger { color: var(--danger); }
+.ctx-item.danger:hover,
+.ctx-item.danger:focus-visible { background: var(--danger); color: #fff; }
+.ctx-sep { height: 1px; margin: 5px 8px; background: var(--separator); }
+@keyframes ctx-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* ---- 拖拽上传遮罩（Teleport 到 body）：z 20，中性遮罩 + accent 虚线 ---- */
+.drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.24);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  pointer-events: none;
+}
+.drop-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: min(420px, 86vw);
+  padding: 34px 48px 32px;
+  border-radius: var(--radius-xl);
+  border: 2px dashed var(--accent);
+  background: var(--surface);
+  box-shadow: var(--shadow-window);
+  text-align: center;
+  animation: drop-in 180ms var(--ease);
+}
+.drop-ic {
+  width: 52px;
+  height: 52px;
+  border-radius: var(--radius-xl);
+  display: grid;
+  place-items: center;
+  margin-bottom: 6px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.drop-ic svg {
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.drop-title { font-size: var(--fs-5); font-weight: var(--fw-semibold); color: var(--text-1); }
+.drop-sub {
+  font-size: var(--fs-2);
+  color: var(--text-2);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@keyframes drop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
 
 /* ---- 下载直链弹窗 ---- */
 .modal.link-modal { width: min(480px, 100%); }
@@ -1459,42 +1529,43 @@ watch(selectedEntry, (entry) => {
   align-items: center;
   gap: 10px;
   padding: 10px 12px;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.55);
-  border: 1px solid var(--line);
+  border-radius: var(--radius-l);
+  background: var(--surface-2);
+  border: 1px solid var(--separator);
 }
 .link-file .ficon { flex-shrink: 0; stroke: var(--accent); }
 .link-file-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .link-file-name {
-  font-size: 13px;
-  font-weight: 550;
+  font-size: var(--fs-3);
+  font-weight: var(--fw-medium);
+  color: var(--text-1);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.link-file-size { font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.link-file-size { font-size: var(--fs-2); color: var(--text-3); font-variant-numeric: tabular-nums; }
 .link-state {
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 6px 2px;
-  font-size: 12.5px;
-  color: var(--ink-2);
+  font-size: var(--fs-2);
+  color: var(--text-2);
 }
 .link-spin {
   width: 14px;
   height: 14px;
   flex-shrink: 0;
   border-radius: 50%;
-  border: 2px solid rgba(11, 99, 246, 0.18);
+  border: 2px solid var(--accent-soft-2);
   border-top-color: var(--accent);
   animation: link-spin 0.7s linear infinite;
 }
 @keyframes link-spin { to { transform: rotate(360deg); } }
 .link-input {
   height: 34px;
-  font-size: 12px;
-  color: var(--ink-2);
+  font-size: var(--fs-2);
+  color: var(--text-2);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   text-overflow: ellipsis;
 }
@@ -1504,19 +1575,18 @@ watch(selectedEntry, (entry) => {
   justify-content: center;
   height: 34px;
   padding: 0 16px;
-  border-radius: 9px;
+  border-radius: var(--radius-s);
   background: var(--accent);
   color: #fff;
-  font-size: 13px;
-  font-weight: 550;
+  font-size: var(--fs-3);
+  font-weight: var(--fw-semibold);
   text-decoration: none;
-  box-shadow: 0 6px 16px rgba(11, 99, 246, 0.24);
-  transition: background 0.15s;
+  transition: background var(--dur-1) var(--ease);
 }
 .link-dl:hover { background: var(--accent-strong); text-decoration: none; }
-.link-dl:focus-visible { outline: 2px solid rgba(11, 99, 246, 0.4); outline-offset: 2px; }
+.link-dl:focus-visible { box-shadow: var(--focus-ring); outline: none; }
 
-/* ---- 文件操作弹窗（新建 / 重命名 / 删除确认 / 移动·复制目录选择）---- */
+/* ---- 文件操作弹窗（新建 / 重命名 / 删除确认 / 移动·复制目录选择）：z 50 ---- */
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -1525,24 +1595,25 @@ watch(selectedEntry, (entry) => {
   align-items: center;
   justify-content: center;
   padding: 20px;
-  background: rgba(14, 31, 56, 0.26);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
-  animation: modal-fade 140ms ease-out;
+  background: rgba(0, 0, 0, 0.32);
+  animation: modal-fade var(--dur-2) var(--ease);
+}
+@media (prefers-color-scheme: dark) {
+  .modal-backdrop { background: rgba(0, 0, 0, 0.5); }
 }
 .modal {
   width: min(420px, 100%);
   max-height: min(78vh, 640px);
   display: flex;
   flex-direction: column;
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.94);
-  border: 1px solid rgba(255, 255, 255, 0.72);
-  box-shadow: 0 24px 60px rgba(14, 31, 56, 0.24), 0 2px 8px rgba(14, 31, 56, 0.08);
-  backdrop-filter: blur(24px) saturate(1.35);
-  -webkit-backdrop-filter: blur(24px) saturate(1.35);
-  color: var(--ink);
-  animation: modal-in 160ms cubic-bezier(0.4, 0, 0.2, 1);
+  border-radius: var(--radius-xl);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-brd);
+  box-shadow: var(--shadow-window);
+  backdrop-filter: blur(28px) saturate(1.2);
+  -webkit-backdrop-filter: blur(28px) saturate(1.2);
+  color: var(--text-1);
+  animation: modal-in var(--dur-2) var(--ease);
 }
 .modal-head {
   display: flex;
@@ -1550,8 +1621,8 @@ watch(selectedEntry, (entry) => {
   justify-content: space-between;
   padding: 14px 14px 6px 18px;
 }
-.modal-title { margin: 0; font-size: 14.5px; font-weight: 620; }
-.modal-x { width: 28px; height: 28px; padding: 0; justify-content: center; border-radius: 8px; }
+.modal-title { margin: 0; font-size: var(--fs-5); font-weight: var(--fw-semibold); }
+.modal-x { width: 28px; height: 28px; padding: 0; justify-content: center; border-radius: var(--radius-s); }
 .modal-x .icon { width: 15px; height: 15px; }
 .modal-body {
   padding: 8px 18px 16px;
@@ -1561,54 +1632,57 @@ watch(selectedEntry, (entry) => {
   min-height: 0;
   overflow: auto;
 }
-.field-label { font-size: 12px; color: var(--ink-3); }
+.field-label { font-size: var(--fs-2); color: var(--text-3); }
 .field-input {
   width: 100%;
   height: 36px;
   padding: 0 10px;
-  border-radius: 10px;
-  background: #fff;
-  border: 1px solid var(--line);
-  font-size: 13px;
+  border-radius: var(--radius-s);
+  background: var(--surface);
+  border: 1px solid var(--separator-strong);
+  font-size: var(--fs-3);
+  color: var(--text-1);
 }
-.modal-text { margin: 0; font-size: 13.5px; line-height: 1.6; word-break: break-word; }
-.modal-sub { margin: 0; font-size: 12px; line-height: 1.55; color: var(--ink-3); word-break: break-word; }
-.modal-hint { margin: 0; font-size: 12px; color: var(--danger); line-height: 1.5; }
+.field-input:focus { border-color: var(--accent); box-shadow: var(--focus-ring); outline: none; }
+.modal-text { margin: 0; font-size: var(--fs-3); line-height: 1.6; word-break: break-word; color: var(--text-1); }
+.modal-sub { margin: 0; font-size: var(--fs-2); line-height: 1.55; color: var(--text-3); word-break: break-word; }
+.modal-hint { margin: 0; font-size: var(--fs-2); color: var(--danger); line-height: 1.5; }
 .modal-error {
   margin: 0;
   padding: 7px 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-s);
   background: var(--danger-soft);
   color: var(--danger);
-  font-size: 12px;
+  font-size: var(--fs-2);
   line-height: 1.5;
 }
 .modal-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 0 18px 16px; }
-.modal-foot button { height: 34px; padding: 0 14px; border-radius: 9px; font-size: 13px; }
+.modal-foot button { height: 34px; padding: 0 14px; border-radius: var(--radius-s); font-size: var(--fs-3); }
 button.danger-solid { background: var(--danger); color: #fff; border-color: transparent; }
-button.danger-solid:hover { background: #b02a23; border-color: transparent; }
+button.danger-solid:hover { background: var(--danger-strong); border-color: transparent; }
 button.danger-solid:disabled { opacity: 0.55; }
 .t-path { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; min-height: 24px; }
 .t-crumb {
   max-width: 100%;
   border: none;
   background: transparent;
+  box-shadow: none;
   padding: 2px 4px;
-  border-radius: 6px;
-  font-size: 12px;
-  color: var(--ink-2);
+  border-radius: var(--radius-s);
+  font-size: var(--fs-2);
+  color: var(--text-2);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.t-crumb:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent-strong); border-color: transparent; }
-.t-crumb.current { color: var(--ink); font-weight: 600; cursor: default; }
+.t-crumb:hover:not(:disabled) { background: var(--fill-1); color: var(--text-1); border-color: transparent; }
+.t-crumb.current { color: var(--text-1); font-weight: var(--fw-medium); cursor: default; }
 .t-chev {
   width: 11px;
   height: 11px;
   flex-shrink: 0;
   fill: none;
-  stroke: var(--ink-3);
+  stroke: var(--text-3);
   stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -1621,31 +1695,31 @@ button.danger-solid:disabled { opacity: 0.55; }
   max-height: 240px;
   overflow: auto;
   padding: 4px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.55);
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-l);
+  background: var(--surface-2);
 }
 .t-row {
   display: flex;
   align-items: center;
   gap: 8px;
   width: 100%;
-  height: 36px;
+  height: 40px;
   padding: 0 8px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--radius-s);
   background: transparent;
   box-shadow: none;
   text-align: left;
-  font-size: 12.5px;
-  color: var(--ink);
+  font-size: var(--fs-2);
+  color: var(--text-1);
   flex-shrink: 0;
 }
-.t-row:hover { background: rgba(255, 255, 255, 0.85); border-color: transparent; }
+.t-row:hover { background: var(--fill-1); border-color: transparent; }
 .t-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.t-empty { padding: 24px 8px; text-align: center; font-size: 12px; color: var(--ink-3); }
+.t-empty { padding: 24px 8px; text-align: center; font-size: var(--fs-2); color: var(--text-3); }
 @keyframes modal-fade { from { opacity: 0; } to { opacity: 1; } }
-@keyframes modal-in { from { opacity: 0; transform: translateY(8px) scale(0.985); } to { opacity: 1; transform: none; } }
+@keyframes modal-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 
 .foot-hint {
   flex-shrink: 0;
@@ -1653,15 +1727,18 @@ button.danger-solid:disabled { opacity: 0.55; }
   align-items: center;
   gap: 6px;
   padding-top: 12px;
-  font-size: 11.5px;
-  color: var(--ink-3);
+  font-size: var(--fs-1);
+  color: var(--text-3);
 }
 .sep-dot { opacity: 0.6; }
 
+/* ≤768：行高 48、隐藏时间列、网格两列起步、底部选中条 */
+.sel-float { display: none; }
 @media (max-width: 768px) {
   .cols, .row, .sk-row { grid-template-columns: 22px minmax(0, 1fr) 78px; }
   .col-time, .time, .sk-time { display: none; }
   .list { padding-bottom: 64px; }
+  .grid { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); padding-bottom: 64px; }
 
   .sel-float {
     display: flex;
@@ -1669,36 +1746,33 @@ button.danger-solid:disabled { opacity: 0.55; }
     gap: 10px;
     position: sticky;
     bottom: 10px;
-    z-index: 2;
+    z-index: 5;
     margin: 8px -4px 0;
     min-height: 48px;
     padding: 0 12px;
-    border-radius: 14px;
-    background: rgba(255, 255, 255, 0.92);
-    border: 1px solid var(--line);
-    box-shadow: 0 10px 30px rgba(24, 44, 84, 0.16);
-    animation: sel-float-in var(--dur-1, 150ms) cubic-bezier(0.4, 0, 0.2, 1);
+    border-radius: var(--radius-l);
+    background: var(--glass-bg);
+    backdrop-filter: blur(24px) saturate(1.2);
+    -webkit-backdrop-filter: blur(24px) saturate(1.2);
+    border: 1px solid var(--separator);
+    box-shadow: var(--shadow-window);
+    animation: sel-float-in var(--dur-1) var(--ease);
   }
   .sf-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-  .sf-name { font-size: 12.5px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sf-size { font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
-  .sel-float .primary { height: 32px; padding: 0 12px; border-radius: 9px; font-size: 12.5px; flex-shrink: 0; }
-  .sel-float .ghost { height: 32px; padding: 0 10px; border-radius: 9px; font-size: 12.5px; flex-shrink: 0; }
+  .sf-name { font-size: var(--fs-2); font-weight: var(--fw-medium); color: var(--text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sf-size { font-size: var(--fs-2); color: var(--text-3); font-variant-numeric: tabular-nums; }
+  .sel-float .primary { height: 32px; padding: 0 12px; border-radius: var(--radius-s); font-size: var(--fs-2); flex-shrink: 0; }
+  .sel-float .ghost { height: 32px; padding: 0 10px; border-radius: var(--radius-s); font-size: var(--fs-2); flex-shrink: 0; }
 }
 
 @media (max-width: 640px) {
   .hint-2, .sep-dot { display: none; }
-  /* 窄屏：范围切换独占一行，面包屑整行可用，避免 390px 横向溢出 */
-  .file-bar { flex-wrap: wrap; row-gap: 8px; }
-  .crumbs-row { flex: 1 1 100%; }
-  .nf-text, .up-text { display: none; }
-  .new-folder, .upload-btn { width: 28px; padding: 0; justify-content: center; }
   .modal-backdrop { padding: 12px; align-items: flex-end; }
   .modal { width: 100%; max-height: 82vh; }
 }
 
 @keyframes sel-float-in {
-  from { opacity: 0; transform: translateY(6px); }
+  from { opacity: 0; transform: translateY(4px); }
   to { opacity: 1; transform: translateY(0); }
 }
 
@@ -1706,17 +1780,17 @@ button.danger-solid:disabled { opacity: 0.55; }
   .sk { animation: none; }
   .sel-float { animation: none; }
   .modal-backdrop, .modal { animation: none; }
-  .link-spin { animation: none; border-top-color: rgba(11, 99, 246, 0.18); }
+  .link-spin { animation: none; }
+  .ctx-menu { animation: none; }
+  .drop-card { animation: none; }
 }
 
 @media (pointer: coarse) {
-  .crumb-refresh { width: 44px; height: 44px; }
-  .new-folder, .upload-btn { width: 44px; height: 44px; padding: 0; justify-content: center; }
-  .crumb { padding: 6px 6px; }
+  .notice-retry { height: 36px; }
   .row { height: 48px; }
-  .scope-switch { height: 36px; }
-  .scope-tab { height: 30px; padding: 0 12px; }
+  .sk-row { height: 48px; }
   .t-row { height: 44px; }
   .modal-foot button { height: 44px; }
+  .ctx-item { min-height: 44px; }
 }
 </style>

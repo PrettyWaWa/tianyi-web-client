@@ -22,6 +22,7 @@
     <div v-if="mobileNav" class="nav-scrim" aria-hidden="true" @click="closeMobileNav(false)"></div>
 
     <div class="main-col">
+      <!-- 52px 工具栏：透明融入壳层；左=标题/面包屑/域切换，右=视图注册动作+插件动作+容量胶囊+抽屉钮 -->
       <header class="top">
         <div class="top-left">
           <button
@@ -39,18 +40,128 @@
               <path d="M4 6h16M4 12h16M4 18h16" />
             </svg>
           </button>
-          <h1 class="view-title">{{ currentTitle }}</h1>
+
+          <template v-if="tbConfig">
+            <template v-for="(item, idx) in tbConfig.left" :key="`tb-l-${idx}`">
+              <!-- 视图标题（注册了 title item 的视图用它替代默认标题） -->
+              <h1 v-if="item.type === 'title'" class="view-title">{{ resolveText(item.title) }}</h1>
+
+              <!-- 分段控件：tablist（域切换，roving tabindex）或 group（视图切换，aria-pressed） -->
+              <div
+                v-else-if="item.type === 'seg'"
+                class="tb-seg"
+                :class="{ 'tb-extra': item.extra }"
+                :role="item.press ? 'group' : 'tablist'"
+                :aria-label="item.ariaLabel"
+              >
+                <button
+                  v-for="(o, i) in item.options"
+                  :id="item.press ? undefined : `scope-tab-${o.id}`"
+                  :key="o.id"
+                  type="button"
+                  class="tb-seg-tab"
+                  :class="{ on: item.current() === o.id }"
+                  :role="item.press ? undefined : 'tab'"
+                  :aria-selected="item.press ? undefined : item.current() === o.id"
+                  :aria-pressed="item.press ? item.current() === o.id : undefined"
+                  :aria-controls="item.press ? undefined : 'file-panel'"
+                  :aria-label="o.ariaLabel || (o.text ? undefined : o.label)"
+                  :title="o.ariaLabel || o.label"
+                  :tabindex="item.press || item.current() === o.id ? 0 : -1"
+                  @click="item.onSelect(o.id)"
+                  @keydown="item.onTabKey ? item.onTabKey($event, i) : undefined"
+                >
+                  <svg v-if="o.icon" class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path v-for="(d, j) in o.icon" :key="j" :d="d" />
+                  </svg>
+                  <span v-if="o.text">{{ o.text }}</span>
+                </button>
+              </div>
+
+              <!-- 面包屑（当前段 590 text-1，可点上级 text-2，chevron 12px） -->
+              <nav v-else-if="item.type === 'crumbs'" class="tb-crumbs" aria-label="当前位置">
+                <template v-for="(c, ci) in item.items()" :key="c.key">
+                  <svg v-if="ci > 0" class="tb-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
+                  <span v-if="c.ellipsis" class="tb-crumb-ellipsis" :title="c.title" aria-hidden="true">…</span>
+                  <button
+                    v-else
+                    type="button"
+                    class="tb-crumb"
+                    :class="{ current: c.current }"
+                    :aria-current="c.current ? 'page' : undefined"
+                    @click="item.onGo(c.index)"
+                  >{{ c.name }}</button>
+                </template>
+              </nav>
+            </template>
+
+            <!-- 面包屑替代标题时保留语义 h1（视觉隐藏） -->
+            <h1 v-if="!tbHasTitle" class="view-title sr-only">{{ currentTitle }}</h1>
+          </template>
+          <h1 v-else class="view-title">{{ currentTitle }}</h1>
+
           <span v-if="headerMeta.sub" class="view-sub">· {{ headerMeta.sub }}</span>
         </div>
 
         <div class="top-spacer"></div>
 
         <div class="top-right">
+          <!-- 当前视图注册的工具栏动作（按钮 / 分段控件；seg 渲染结构与左侧一致） -->
+          <template v-for="(a, idx) in tbActions" :key="`tb-r-${idx}-${a.id || a.type}`">
+            <button
+              v-if="a.type === 'button'"
+              type="button"
+              :class="tbActionClass(a)"
+              :disabled="a.disabled ? !!a.disabled() : false"
+              :aria-label="a.iconOnly ? a.label : undefined"
+              :title="a.label"
+              @click="runToolbarAction(a)"
+            >
+              <svg class="icon" :class="{ spin: a.spinning ? !!a.spinning() : false }" viewBox="0 0 24 24" aria-hidden="true">
+                <path v-for="(d, j) in a.icon || []" :key="j" :d="d" />
+              </svg>
+              <span v-if="!a.iconOnly" class="act-text">{{ a.label }}</span>
+            </button>
+
+            <!-- 分段控件（如文件页「列表|网格」）：press → group+aria-pressed；tablist → roving tabindex -->
+            <div
+              v-else-if="a.type === 'seg'"
+              class="tb-seg"
+              :class="{ 'tb-extra': a.extra }"
+              :role="a.press ? 'group' : 'tablist'"
+              :aria-label="a.ariaLabel"
+            >
+              <button
+                v-for="(o, i) in a.options"
+                :id="a.press ? undefined : `scope-tab-${o.id}`"
+                :key="o.id"
+                type="button"
+                class="tb-seg-tab"
+                :class="{ on: a.current() === o.id }"
+                :role="a.press ? undefined : 'tab'"
+                :aria-selected="a.press ? undefined : a.current() === o.id"
+                :aria-pressed="a.press ? a.current() === o.id : undefined"
+                :aria-controls="a.press ? undefined : 'file-panel'"
+                :aria-label="o.ariaLabel || (o.text ? undefined : o.label)"
+                :title="o.ariaLabel || o.label"
+                :tabindex="a.press || a.current() === o.id ? 0 : -1"
+                @click="a.onSelect(o.id)"
+                @keydown="a.onTabKey ? a.onTabKey($event, i) : undefined"
+              >
+                <svg v-if="o.icon" class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path v-for="(d, j) in o.icon" :key="j" :d="d" />
+                </svg>
+                <span v-if="o.text">{{ o.text }}</span>
+              </button>
+            </div>
+          </template>
+
+          <!-- 插件注册的 header 动作（沿用现有机制） -->
           <button
             v-for="a in headerActions"
             :key="a.pluginId + ':' + a.id"
             type="button"
-            :class="a.icon.length ? 'icon-btn ghost' : 'ghost sm'"
+            :class="(a.icon.length ? 'icon-btn ghost' : 'ghost sm') + ' tb-act'"
             :aria-label="a.label"
             :title="a.label"
             @click="runHeaderAction(a)"
@@ -58,7 +169,7 @@
             <svg v-if="a.icon.length" class="icon" viewBox="0 0 24 24" aria-hidden="true">
               <path v-for="(d, i) in a.icon" :key="i" :d="d" />
             </svg>
-            <span v-else>{{ a.label }}</span>
+            <span v-else class="act-text">{{ a.label }}</span>
           </button>
 
           <!-- 侧栏处于「≥1024 且展开」时不显示，避免与存储卡重复 -->
@@ -131,7 +242,7 @@ import {
 import { ensureCapacity, resetCapacity } from './store/capacity'
 import { resetUploadQueue } from './store/upload'
 import { clearToasts, toast as pushToast } from './store/toast'
-import { headerMeta, popEscTop, runEscFallback, setHeaderSub } from './store/shell'
+import { clearToolbar, headerMeta, popEscTop, runEscFallback, setHeaderSub, toolbarState } from './store/shell'
 
 // 内置插件与本地已安装的商店插件已在 main.js 挂载前完成注册（幂等，此处不再重复调用）
 
@@ -142,7 +253,24 @@ const CORE_COMPONENTS = {
 }
 const CORE_TITLES = { files: '文件', settings: '设置', plugins: '插件中心' }
 
-const collapsed = ref(true)
+// 折叠态持久化：ty.sidebar.collapsed（'1'=折叠）；App 持有状态（sideExpanded/showPill 依赖），在此读写
+const SIDEBAR_COLLAPSED_KEY = 'ty.sidebar.collapsed'
+function readSidebarCollapsed() {
+  try {
+    return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+const collapsed = ref(readSidebarCollapsed())
+watch(collapsed, (v) => {
+  try {
+    localStorage.setItem(SIDEBAR_COLLAPSED_KEY, v ? '1' : '0')
+  } catch {
+    /* 忽略隐私模式写入失败 */
+  }
+})
+
 const mobileNav = ref(false)
 const isNarrow = ref(false)   // <1024：侧栏/抽屉走覆盖层，header 出导航开关
 const isWide = ref(false)     // >=1280：抽屉并列停靠
@@ -172,6 +300,32 @@ const currentTitle = computed(
   () => CORE_TITLES[view.value] || pluginViews[view.value]?.title || CORE_TITLES.files
 )
 const viewProps = computed(() => (view.value === 'files' || view.value === 'settings' ? { auth: auth.value } : {}))
+
+// ---------- 工具栏注册渲染 ----------
+const tbConfig = computed(() => toolbarState.config)
+const tbHasTitle = computed(() => !!(tbConfig.value?.left || []).some((i) => i.type === 'title'))
+const tbActions = computed(() =>
+  (tbConfig.value?.right || []).filter((i) => i.type === 'button' || i.type === 'seg')
+)
+
+function resolveText(v) {
+  return typeof v === 'function' ? v() : v
+}
+
+function tbActionClass(a) {
+  const size = a.iconOnly ? 'icon-btn' : 'sm'
+  const tone = a.primary ? 'primary' : 'ghost'
+  const extra = a.extra ? ' tb-extra' : ''
+  return `tb-act ${size} ${tone}${extra}`
+}
+
+function runToolbarAction(a) {
+  try {
+    a.run()
+  } catch (e) {
+    pushToast(e?.message ? `操作失败：${e.message}` : '操作失败', 'danger')
+  }
+}
 
 // ≤1023 侧栏是覆盖式导航，始终展示完整标签；≥1024 受 collapsed 控制
 const sideExpanded = computed(() => !collapsed.value || isNarrow.value)
@@ -290,6 +444,7 @@ watch(
   view,
   (v) => {
     setHeaderSub('')
+    clearToolbar() // 视图切换兜底清理工具栏注册（视图自身 onBeforeUnmount 也会注销）
     if (location.hash.slice(1) !== v) history.replaceState(null, '', `#${v}`)
   },
   // 首屏同样规范化 hash：无效 hash（如已移除的 #upload）或空 hash 一律回落 #files
@@ -323,6 +478,7 @@ watch(
     resetUploadQueue()
     clearToasts()
     setHeaderSub('')
+    clearToolbar()
     drawerState.open = false
     mobileNav.value = false
   },
@@ -364,19 +520,19 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .boot { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; padding: 24px; }
-.boot-card { padding: 16px 22px; font-size: 13px; color: var(--ink-2); }
+.boot-card { padding: 16px 22px; font-size: var(--fs-3); color: var(--text-2); }
 
 .shell {
   position: fixed;
   inset: 14px;
   display: flex;
   overflow: hidden;
-  border-radius: 22px;
+  border-radius: var(--radius-2xl);
 }
 
 .main-col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 
-/* header：z 2（与内联侧栏同层） */
+/* header（工具栏）：z 2（与内联侧栏同层），透明底融入壳层 */
 .top {
   position: relative;
   z-index: 2;
@@ -386,7 +542,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 10px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--separator);
 }
 .top-left {
   display: flex;
@@ -396,9 +552,9 @@ onBeforeUnmount(() => {
   max-width: 40%;
 }
 .view-title {
-  font-size: 15px;
-  font-weight: 620;
-  letter-spacing: 0.01em;
+  font-size: var(--fs-4);
+  font-weight: var(--fw-semibold);
+  color: var(--text-1);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -406,14 +562,119 @@ onBeforeUnmount(() => {
 }
 .view-sub {
   flex-shrink: 0;
-  font-size: 12px;
-  color: var(--ink-3);
+  font-size: var(--fs-2);
+  color: var(--text-3);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .top-spacer { flex: 1; }
 .top-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .nav-toggle { display: inline-flex; }
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---- 分段控件（域切换 tablist / 视图切换 group）：--fill-2 轨道 + --surface 选中滑块 ---- */
+.tb-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+  padding: 2px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  background: var(--fill-2);
+}
+.tb-seg-tab {
+  height: 22px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  font-size: var(--fs-2);
+  font-weight: var(--fw-medium);
+  color: var(--text-2);
+  line-height: 1;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease),
+    box-shadow var(--dur-1) var(--ease);
+}
+.tb-seg-tab:hover { background: transparent; color: var(--text-1); }
+.tb-seg-tab.on {
+  background: var(--surface);
+  color: var(--text-1);
+  font-weight: var(--fw-semibold);
+  box-shadow: var(--shadow-1);
+}
+.tb-seg-tab.on:hover { background: var(--surface); }
+.tb-seg-tab:focus-visible { box-shadow: var(--focus-ring); outline: none; }
+.tb-seg-tab .icon { width: 15px; height: 15px; }
+
+/* ---- 面包屑 ---- */
+.tb-crumbs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  min-height: 28px;
+  flex-shrink: 1;
+}
+.tb-crumb {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  padding: 2px 4px;
+  border-radius: var(--radius-s);
+  font-size: var(--fs-3);
+  color: var(--text-2);
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tb-crumb:hover { background: var(--fill-1); color: var(--text-1); }
+.tb-crumb.current { color: var(--text-1); font-weight: var(--fw-semibold); cursor: default; }
+.tb-crumb.current:hover { background: transparent; }
+.tb-crumb:focus-visible { box-shadow: var(--focus-ring); outline: none; }
+.tb-crumb-ellipsis { font-size: var(--fs-3); color: var(--text-3); padding: 0 2px; }
+.tb-chev {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: var(--text-3);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex-shrink: 0;
+}
+
+/* ---- 工具栏动作：≤1023 去文字只留图标（规范 §3.2 溢出策略） ---- */
+.tb-act { flex-shrink: 0; }
+@media (max-width: 1023px) {
+  .top-right .act-text { display: none; }
+  .top-right .tb-act.sm { width: 28px; padding: 0; justify-content: center; }
+}
+/* ≤640 动作区只留上传/刷新（extra 标记的控件隐藏） */
+@media (max-width: 640px) {
+  .top-right .tb-extra { display: none; }
+}
+
+/* 刷新中图标旋转（§5.4）；reduced-motion 由 global.css 全局降级为静止 */
+.spin { animation: tb-spin 0.7s linear infinite; }
+@keyframes tb-spin { to { transform: rotate(360deg); } }
 
 .view-host {
   position: relative;
@@ -425,7 +686,7 @@ onBeforeUnmount(() => {
   overflow: hidden;
 }
 
-/* 抽屉：1024/1279 与更窄均为覆盖层（top 对齐 header 下沿），≥1280 并列停靠 */
+/* 抽屉：z 4（scrim z 3），覆盖态与停靠态底色均由令牌推导 */
 .drawer {
   position: absolute;
   top: 52px;
@@ -434,27 +695,22 @@ onBeforeUnmount(() => {
   width: min(340px, 100%);
   z-index: 4;
   overflow-y: auto;
-  /* 覆盖态压在内容之上，且 ≤1023 时内容仍是可读列表：白 .93 + blur 饱和，避免透字；停靠态仍用规范 .38 无 blur */
-  background: rgba(255, 255, 255, 0.93);
+  /* 覆盖态压在内容之上：--surface 93% 近似不透明，避免透字 */
+  background: color-mix(in srgb, var(--surface) 93%, transparent);
   backdrop-filter: blur(24px) saturate(1.4);
   -webkit-backdrop-filter: blur(24px) saturate(1.4);
-  border-left: 1px solid var(--line);
-  animation: drawer-in var(--dur-3, 240ms) cubic-bezier(0.4, 0, 0.2, 1);
+  border-left: 1px solid var(--separator);
+  animation: drawer-in var(--dur-3) var(--ease);
 }
 
-.scrim {
-  position: absolute;
-  inset: 52px 0 0 0;
-  z-index: 3;
-  background: rgba(14, 31, 56, 0.26);
-  animation: scrim-in 160ms linear;
-}
+/* scrim：z 3，中性遮罩 */
+.scrim,
 .nav-scrim {
   position: absolute;
   inset: 52px 0 0 0;
   z-index: 3;
-  background: rgba(14, 31, 56, 0.26);
-  animation: scrim-in 160ms linear;
+  background: rgba(0, 0, 0, 0.28);
+  animation: scrim-in var(--dur-1) linear;
 }
 
 @keyframes drawer-in {
@@ -473,7 +729,7 @@ onBeforeUnmount(() => {
     width: 360px;
     flex-shrink: 0;
     z-index: auto;
-    background: rgba(255, 255, 255, 0.38);
+    background: color-mix(in srgb, var(--surface-2) 55%, transparent);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
     animation: none;
@@ -494,11 +750,14 @@ onBeforeUnmount(() => {
 
 @media (pointer: coarse) {
   .top-right { gap: 6px; }
+  .tb-seg { height: 36px; }
+  .tb-seg-tab { height: 30px; padding: 0 12px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .drawer,
   .scrim,
   .nav-scrim { animation: none; }
+  .spin { animation: none; }
 }
 </style>

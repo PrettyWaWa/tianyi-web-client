@@ -90,14 +90,14 @@ onMounted(() => {
   gap: 16px;
   min-height: 48px;
   padding: 11px 16px;
-  border-bottom: 1px solid var(--line);
-  font-size: 13px;
+  border-bottom: 1px solid var(--separator);
+  font-size: var(--fs-3);
 }
 .row:last-child { border-bottom: none; }
-.label { color: var(--ink-2); flex-shrink: 0; }
-.value { color: var(--ink); font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
+.label { color: var(--text-2); flex-shrink: 0; }
+.value { color: var(--text-1); font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
 .val-wrap { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.err-row { color: var(--danger); font-size: 12px; }
+.err-row { color: var(--danger); font-size: var(--fs-2); }
 .err-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 
 .spin { animation: spin 0.9s linear infinite; }

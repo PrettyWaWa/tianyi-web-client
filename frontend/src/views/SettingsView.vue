@@ -71,17 +71,19 @@ async function logout() {
 
 .group { margin-bottom: 22px; }
 .group:last-of-type { margin-bottom: 4px; }
+/* 分组标题：01 §3 title-3 阶梯（17px / 590） */
 .group-title {
-  font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  color: var(--ink-3);
-  margin: 0 2px 8px;
+  font-size: var(--fs-5);
+  font-weight: var(--fw-semibold);
+  line-height: 1.35;
+  color: var(--text-1);
+  margin: 0 2px 10px;
 }
+/* 分组行容器：.l2 内嵌语义（surface-2 底 + 1px separator + radius-l） */
 .rows {
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.42);
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-l);
+  background: var(--surface-2);
   overflow: hidden;
 }
 
@@ -92,20 +94,21 @@ async function logout() {
   gap: 16px;
   min-height: 48px;
   padding: 11px 16px;
-  border-bottom: 1px solid var(--line);
-  font-size: 13px;
+  border-bottom: 1px solid var(--separator);
+  font-size: var(--fs-3);
 }
 .row:last-child { border-bottom: none; }
-.label { color: var(--ink-2); flex-shrink: 0; }
-.value { text-align: right; color: var(--ink); overflow-wrap: anywhere; }
+.label { color: var(--text-2); flex-shrink: 0; }
+.value { text-align: right; color: var(--text-1); overflow-wrap: anywhere; }
 .value.mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
-  color: var(--ink-2);
+  font-size: var(--fs-2);
+  color: var(--text-2);
 }
 
 .account { padding: 13px 16px; }
 .account-info { display: flex; align-items: center; gap: 12px; min-width: 0; }
+/* 头像占位：§2.5 中性底（fill-2）+ text-2 人形线图标 */
 .avatar {
   width: 36px;
   height: 36px;
@@ -113,16 +116,16 @@ async function logout() {
   border-radius: 50%;
   display: grid;
   place-items: center;
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--fill-2);
+  color: var(--text-2);
 }
 .avatar svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .account-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.account-text .main { font-size: 13.5px; font-weight: 580; }
-.account-text .sub { font-size: 12px; line-height: 1.5; color: var(--ink-2); overflow-wrap: anywhere; }
-.account button { flex-shrink: 0; padding: 6px 11px; font-size: 12.5px; }
+.account-text .main { font-size: var(--fs-3); font-weight: var(--fw-medium); }
+.account-text .sub { font-size: var(--fs-2); line-height: 1.5; color: var(--text-2); overflow-wrap: anywhere; }
+.account button { flex-shrink: 0; padding: 6px 11px; font-size: var(--fs-2); }
 
-.msg { margin-top: 4px; font-size: 12px; }
+.msg { margin-top: 4px; font-size: var(--fs-2); }
 .msg.err { color: var(--danger); }
 
 @media (max-width: 640px) {

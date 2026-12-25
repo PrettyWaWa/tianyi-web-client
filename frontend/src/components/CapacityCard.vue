@@ -37,6 +37,7 @@ const sentence = computed(() => usageSentence(pct.value, used.value, total.value
 </script>
 
 <style scoped>
+/* §2.4：CapacityCard = .l2 语义（surface-2 底 + 1px separator + radius-l）+ .meter */
 .cap-card {
   width: 184px;
   max-width: 100%;
@@ -44,23 +45,25 @@ const sentence = computed(() => usageSentence(pct.value, used.value, total.value
   flex-direction: column;
   gap: 8px;
   padding: 11px 12px 12px;
-  border-radius: 12px;
-  border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.42);
+  border-radius: var(--radius-l);
+  border: 1px solid var(--separator);
+  background: var(--surface-2);
   box-shadow: none;
   text-align: left;
-  transition: background var(--dur-1, 150ms), border-color var(--dur-1, 150ms);
+  transition: background var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease),
+    box-shadow var(--dur-1) var(--ease);
 }
 .cap-card:hover {
-  background: rgba(255, 255, 255, 0.62);
-  border-color: var(--line-2);
+  background: var(--surface);
+  border-color: var(--separator-strong);
+  box-shadow: var(--shadow-1);
 }
 .cap-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-.cap-title { font-size: 11.5px; color: var(--ink-3); letter-spacing: 0.02em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cap-pct { font-size: 12px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+.cap-title { font-size: var(--fs-1); color: var(--text-3); letter-spacing: 0.02em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cap-pct { font-size: var(--fs-2); font-weight: var(--fw-semibold); color: var(--text-1); font-variant-numeric: tabular-nums; }
 .cap-sub {
-  font-size: 11.5px;
-  color: var(--ink-2);
+  font-size: var(--fs-1);
+  color: var(--text-2);
   line-height: 1.35;
   font-variant-numeric: tabular-nums;
   overflow: hidden;

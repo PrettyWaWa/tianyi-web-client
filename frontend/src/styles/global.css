@@ -1,35 +1,174 @@
-/* 设计基调：浅色雾银玻璃（Liquid Glass 思路）+ 天翼蓝单一强调色 */
+/* ============================================================
+   全局设计令牌与基础样式 · Phase 1
+   基调：macOS Finder 风 —— 中性材质基底、SF 蓝单一强调色、
+         克制投影、精致 1px 分隔线；浅色默认 + 深色（石墨灰）自适应。
+   质感来源：表面层级 + 极轻分层阴影 + 半透明侧栏，而非彩色渐变。
+   ------------------------------------------------------------
+   新旧令牌映射（Phase 3 全局替换时对照）：
+   --ink            → --text-1（主文本，浅 #1d1d1f / 深 #f5f5f7）
+   --ink-2          → --text-2（次级文本，60% 不透明度系）
+   --ink-3          → --text-3（三级/占位文本，35%）
+   --fg/--fg-dim    → 已废弃，分别等于 --text-1/--text-2（可删）
+   --accent         → SF 蓝：浅 #007AFF / 深 #0A84FF
+   --accent-strong  → 主按钮按压/深一档：浅 #0062CC / 深 #0070E0
+   --accent-soft    → rgba(accent, 0.12) 选中淡底/悬停填充
+   --accent-soft-2  → rgba(accent, 0.2) 焦点环/强调填充
+   --ok/--warn/--danger → Apple 系统色（深浅各配，见下）
+   --line           → --separator（1px 结构线，更中性）
+   --line-2         → --separator-strong（控件描边）
+   --glass-bg       → 悬浮壳层底色（中性半透明，降饱和）
+   --glass-brd      → 壳层描边（改为中性 hairline，不再白边发光）
+   --glass-radius   → 16px（= --radius-xl）
+   --shadow-window  → 弹窗大软影（深色配 hairline 白描边）
+   --dur-1..3/--ease → 不变：150/220/240ms + 标准 ease-out
+   新增：--bg/--bg-2/--bg-3、--surface/--surface-2、--fill-*、
+         --radius-*、--fs-*、--fw-*、--shadow-1/2、--focus-ring
+   ============================================================ */
+
 :root {
-  --ink: #0e1f38;
-  --ink-2: rgba(14, 31, 56, 0.64);
-  --ink-3: rgba(14, 31, 56, 0.44);
-  --fg: var(--ink);
-  --fg-dim: var(--ink-2);
+  /* ---- 表面层级（浅色）---- */
+  --bg: #f5f5f7;             /* 窗口底（body / 壳层背后） */
+  --bg-2: #ececed;           /* 次级底：侧栏底层、分组带 */
+  --bg-3: #e3e3e5;           /* 三级底：嵌入带、分隔带 */
+  --surface: #ffffff;        /* 内容面板 / 卡片 */
+  --surface-2: #f7f7f8;      /* 内嵌容器（.l2）、分组底 */
 
-  --accent: #0b63f6;
-  --accent-strong: #0a53d0;
-  --accent-soft: rgba(11, 99, 246, 0.1);
-  --accent-soft-2: rgba(11, 99, 246, 0.16);
+  /* ---- 文本（浅色，Apple 系 label 色）---- */
+  --text-1: #1d1d1f;
+  --text-2: rgba(60, 60, 67, 0.6);
+  --text-3: rgba(60, 60, 67, 0.34);
 
-  --ok: #12805c;
-  --warn: #b45309;
-  --danger: #c9332b;
-  --danger-soft: rgba(201, 51, 43, 0.1);
+  /* ---- 填充（悬停/按压/选中，非文字）---- */
+  --fill-1: rgba(0, 0, 0, 0.045);   /* 列表行悬停淡填充 */
+  --fill-2: rgba(0, 0, 0, 0.08);    /* 控件默认底、分段控件轨道 */
+  --fill-3: rgba(0, 0, 0, 0.13);    /* 按压态 */
+  --fill-hover: rgba(0, 0, 0, 0.045);
+  --fill-selected: rgba(0, 122, 255, 0.12);  /* 选中行淡底 */
 
-  --line: rgba(14, 31, 56, 0.09);
-  --line-2: rgba(14, 31, 56, 0.14);
-  --glass-bg: rgba(255, 255, 255, 0.56);
-  --glass-brd: rgba(255, 255, 255, 0.68);
-  --glass-radius: 18px;
-  --shadow-window: 0 30px 80px rgba(24, 44, 84, 0.22), 0 2px 8px rgba(24, 44, 84, 0.06);
+  /* ---- 强调色（SF 蓝）---- */
+  --accent: #007AFF;
+  --accent-strong: #0062CC;        /* 按压/悬停深一档 */
+  --accent-soft: rgba(0, 122, 255, 0.12);
+  --accent-soft-2: rgba(0, 122, 255, 0.2);
+  --focus-ring: 0 0 0 3.5px rgba(0, 122, 255, 0.28);
 
-  /* 动效：150ms 交互 / 220ms 布局 / 240ms 抽屉，统一无弹性 */
+  /* ---- 语义色（Apple 系统色，深浅各配）---- */
+  --ok: #34C759;                   /* 填充/图标用 */
+  --ok-text: #1B9E4B;              /* 浅底上的绿色文字（对比度补正） */
+  --warn: #FF9500;
+  --warn-text: #C47300;            /* 浅底上的橙色文字 */
+  --danger: #FF3B30;
+  --danger-strong: #E0311E;        /* 危险主按钮按压 */
+  --danger-soft: rgba(255, 59, 48, 0.12);
+
+  /* ---- 结构线 ---- */
+  --separator: rgba(0, 0, 0, 0.09);          /* 1px 精致分隔线 */
+  --separator-strong: rgba(0, 0, 0, 0.16);   /* 控件描边 */
+
+  /* ---- 悬浮壳层（中性半透明，禁彩色染）---- */
+  --glass-bg: rgba(255, 255, 255, 0.72);
+  --glass-brd: rgba(0, 0, 0, 0.12);
+  --glass-radius: 16px;
+
+  /* ---- 阴影（macOS 式：细描边 + 极轻分层）---- */
+  --shadow-1: 0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 2px 8px rgba(0, 0, 0, 0.07);           /* 悬停微升 */
+  --shadow-2: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 4px 16px rgba(0, 0, 0, 0.09);          /* 卡片 */
+  --shadow-window: 0 0 0 0.5px rgba(0, 0, 0, 0.14), 0 3px 10px rgba(0, 0, 0, 0.08),
+    0 12px 40px rgba(0, 0, 0, 0.16);                                                    /* 弹窗/壳层大软影 */
+
+  /* ---- 排版：SF 系字体栈，13px 基准 ---- */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
+    "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
+  --fs-1: 11px;   /* 辅助说明、时间戳、角标 */
+  --fs-2: 12px;   /* 次级 UI、按钮 sm、标签 */
+  --fs-3: 13px;   /* 正文基准：列表行、输入框、普通按钮 */
+  --fs-4: 15px;   /* 强调正文、输入框大号 */
+  --fs-5: 17px;   /* 区块标题 */
+  --fs-6: 22px;   /* 视图标题 */
+  --fs-7: 28px;   /* 大数字/容量总额 */
+  --fw-regular: 400;
+  --fw-medium: 500;      /* 次级强调：按钮、行内标签 */
+  --fw-semibold: 590;    /* 标题、选中态、主按钮（SF 语义字重） */
+  --fw-bold: 610;        /* 大数字、视图标题（少用） */
+
+  /* ---- 间距：4pt 网格 ---- */
+  --sp-1: 4px;  --sp-2: 8px;  --sp-3: 12px; --sp-4: 16px;
+  --sp-5: 20px; --sp-6: 24px; --sp-8: 32px; --sp-10: 40px;
+
+  /* ---- 圆角阶梯 ---- */
+  --radius-s: 6px;    /* 按钮、输入框、菜单项 */
+  --radius-m: 10px;   /* 小卡片、图标底 */
+  --radius-l: 12px;   /* .l2 内嵌容器 */
+  --radius-xl: 16px;  /* .glass 壳层、弹窗 */
+  --radius-2xl: 22px; /* 顶层浮窗（壳层外框） */
+
+  /* ---- 控件底色（button/input 用，随主题切换）---- */
+  --btn-bg: var(--surface);
+  --btn-bg-hover: #fbfbfc;
+  --btn-bg-active: #f0f0f2;
+  --scrollbar-thumb: rgba(0, 0, 0, 0.22);
+  --scrollbar-thumb-hover: rgba(0, 0, 0, 0.35);
+
+  /* ---- 动效：150ms 交互 / 220ms 布局 / 240ms 抽屉，统一无弹性 ---- */
   --dur-1: 150ms;
   --dur-2: 220ms;
   --dur-3: 240ms;
   --ease: cubic-bezier(0.4, 0, 0.2, 1);
 }
 
+/* ============ 深色模式：macOS 石墨灰（非纯黑）============ */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1e1e20;
+    --bg-2: #262628;
+    --bg-3: #2e2e30;
+    --surface: #29292b;
+    --surface-2: #232325;
+
+    --text-1: #f5f5f7;
+    --text-2: rgba(235, 235, 245, 0.62);
+    --text-3: rgba(235, 235, 245, 0.36);
+
+    --fill-1: rgba(255, 255, 255, 0.06);
+    --fill-2: rgba(255, 255, 255, 0.1);
+    --fill-3: rgba(255, 255, 255, 0.16);
+    --fill-hover: rgba(255, 255, 255, 0.07);
+    --fill-selected: rgba(10, 132, 255, 0.22);
+
+    --accent: #0A84FF;
+    --accent-strong: #409CFF;        /* 深色下悬停提亮一档 */
+    --accent-soft: rgba(10, 132, 255, 0.2);
+    --accent-soft-2: rgba(10, 132, 255, 0.3);
+    --focus-ring: 0 0 0 3.5px rgba(10, 132, 255, 0.4);
+
+    --ok: #30D158;
+    --ok-text: #30D158;
+    --warn: #FF9F0A;
+    --warn-text: #FF9F0A;
+    --danger: #FF453A;
+    --danger-strong: #FF6961;
+    --danger-soft: rgba(255, 69, 58, 0.16);
+
+    --separator: rgba(255, 255, 255, 0.1);
+    --separator-strong: rgba(255, 255, 255, 0.18);
+
+    --glass-bg: rgba(38, 38, 40, 0.76);
+    --glass-brd: rgba(255, 255, 255, 0.1);
+
+    --shadow-1: 0 0 0 0.5px rgba(0, 0, 0, 0.4), 0 2px 8px rgba(0, 0, 0, 0.35);
+    --shadow-2: 0 0 0 0.5px rgba(0, 0, 0, 0.45), 0 4px 16px rgba(0, 0, 0, 0.4);
+    --shadow-window: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 3px 10px rgba(0, 0, 0, 0.4),
+      0 12px 40px rgba(0, 0, 0, 0.55);
+
+    --btn-bg: #39393c;
+    --btn-bg-hover: #454548;
+    --btn-bg-active: #2e2e30;
+    --scrollbar-thumb: rgba(255, 255, 255, 0.24);
+    --scrollbar-thumb-hover: rgba(255, 255, 255, 0.38);
+  }
+}
+
+/* ============ 基础重置 ============ */
 * { margin: 0; padding: 0; box-sizing: border-box; }
 
 html, body, #app {
@@ -39,108 +178,149 @@ html, body, #app {
 }
 
 body {
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
-    "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
-  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: var(--fs-3);
+  line-height: 1.45;
+  color: var(--text-1);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
-  /* 壁纸：清晨天光，冷蓝与暖光过渡，全局可见 */
-  background:
-    radial-gradient(1100px 700px at 84% -6%, rgba(255, 211, 166, 0.78) 0%, rgba(255, 211, 166, 0) 58%),
-    radial-gradient(900px 760px at -8% 104%, rgba(96, 160, 255, 0.55) 0%, rgba(96, 160, 255, 0) 60%),
-    radial-gradient(680px 520px at 38% 20%, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0) 62%),
-    linear-gradient(152deg, #d9e6f8 0%, #c8d9f0 42%, #b9cde9 70%, #a8bfdf 100%);
+  /* 中性单色微渐变：仅提供极轻纵深，不承担色彩表现 */
+  background: linear-gradient(180deg, var(--bg) 0%, var(--bg-2) 100%);
   background-attachment: fixed;
 }
 
-/* 轻微颗粒，压住渐变的塑料感 */
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  opacity: 0.05;
-  mix-blend-mode: multiply;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='0.6'/%3E%3C/svg%3E");
-}
+::selection { background: var(--accent-soft-2); }
 
-#app { position: relative; z-index: 1; }
-
-/* 液体玻璃容器：顶部高光 + 柔和投影 */
+/* ============ 悬浮玻璃壳层（中性材质，降饱和）============ */
 .glass {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.62), rgba(255, 255, 255, 0.44));
+  background: var(--glass-bg);
   border: 1px solid var(--glass-brd);
   border-radius: var(--glass-radius);
-  box-shadow: var(--shadow-window), inset 0 1px 0 rgba(255, 255, 255, 0.75);
-  backdrop-filter: blur(32px) saturate(1.5);
-  -webkit-backdrop-filter: blur(32px) saturate(1.5);
+  box-shadow: var(--shadow-window), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  backdrop-filter: blur(28px) saturate(1.2);
+  -webkit-backdrop-filter: blur(28px) saturate(1.2);
+}
+@media (prefers-color-scheme: dark) {
+  .glass { box-shadow: var(--shadow-window), inset 0 1px 0 rgba(255, 255, 255, 0.06); }
 }
 
+/* ============ 按钮 ============ */
 button {
   font-family: inherit;
-  font-size: 13px;
-  color: var(--ink);
-  background: rgba(255, 255, 255, 0.55);
-  border: 1px solid var(--line-2);
-  border-radius: 9px;
+  font-size: var(--fs-3);
+  font-weight: var(--fw-medium);
+  color: var(--text-1);
+  background: var(--btn-bg);
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--radius-s);
   padding: 7px 12px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   white-space: nowrap;
-  transition: background 0.15s, border-color 0.15s, color 0.15s, box-shadow 0.15s;
+  transition: background var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease),
+    color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease);
 }
-button:hover { background: #fff; border-color: rgba(14, 31, 56, 0.24); }
+button:hover { background: var(--btn-bg-hover); }
+button:active { background: var(--btn-bg-active); }
+
 button.primary {
   background: var(--accent);
   border-color: transparent;
   color: #fff;
-  font-weight: 550;
-  box-shadow: 0 6px 16px rgba(11, 99, 246, 0.24);
+  font-weight: var(--fw-semibold);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
 }
 button.primary:hover { background: var(--accent-strong); }
-button.ghost { background: transparent; border-color: transparent; color: var(--ink-2); }
-button.ghost:hover { background: rgba(255, 255, 255, 0.55); color: var(--ink); }
-button.danger { color: var(--danger); background: var(--danger-soft); border-color: rgba(201, 51, 43, 0.18); }
-button.danger:hover { background: rgba(201, 51, 43, 0.16); border-color: rgba(201, 51, 43, 0.28); }
-button:disabled { opacity: 0.42; cursor: not-allowed; box-shadow: none; }
-button:disabled:hover { background: rgba(255, 255, 255, 0.55); border-color: var(--line-2); }
+button.primary:active { background: var(--accent-strong); filter: brightness(0.94); }
+
+button.ghost { background: transparent; border-color: transparent; color: var(--text-2); }
+button.ghost:hover { background: var(--fill-1); color: var(--text-1); }
+button.ghost:active { background: var(--fill-3); }
+
+button.danger {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: transparent;
+}
+button.danger:hover { background: var(--danger-soft); filter: brightness(0.96); }
+@media (prefers-color-scheme: dark) {
+  button.danger:hover { filter: brightness(1.12); }
+}
+
+button:disabled { opacity: 0.4; cursor: not-allowed; box-shadow: none; }
+button:disabled:hover { background: var(--btn-bg); border-color: var(--separator-strong); }
+button.primary:disabled { background: var(--accent); }
 button.primary:disabled:hover { background: var(--accent); }
 
+button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+button.primary:focus-visible { box-shadow: var(--focus-ring); }
+
+button.sm {
+  height: 28px;
+  padding: 0 10px;
+  font-size: var(--fs-2);
+  gap: 5px;
+}
+button.icon-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  justify-content: center;
+}
+button.icon-btn.ghost:hover { border-color: transparent; }
+
+/* ============ 输入框 ============ */
 input {
   width: 100%;
   font-family: inherit;
-  font-size: 13.5px;
-  color: var(--ink);
-  background: rgba(255, 255, 255, 0.62);
-  border: 1px solid var(--line-2);
-  border-radius: 9px;
+  font-size: var(--fs-3);
+  color: var(--text-1);
+  background: var(--btn-bg);
+  border: 1px solid var(--separator-strong);
+  border-radius: var(--radius-s);
   padding: 9px 12px;
   outline: none;
-  transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
+  transition: border-color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease),
+    background var(--dur-1) var(--ease);
 }
-input::placeholder { color: var(--ink-3); }
-input:hover { border-color: rgba(14, 31, 56, 0.22); }
+input::placeholder { color: var(--text-3); }
+input:hover { border-color: var(--separator-strong); background: var(--btn-bg-hover); }
 input:focus {
-  background: #fff;
-  border-color: rgba(11, 99, 246, 0.55);
-  box-shadow: 0 0 0 3px rgba(11, 99, 246, 0.12);
+  background: var(--btn-bg-hover);
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+input:disabled { opacity: 0.4; cursor: not-allowed; }
+
+/* ============ L2 内嵌容器（禁止 backdrop-filter 叠加）============ */
+.l2 {
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-l);
+  background: var(--surface-2);
+  overflow: hidden;
 }
 
-button:focus-visible { outline: 2px solid rgba(11, 99, 246, 0.4); outline-offset: 2px; }
-
-::-webkit-scrollbar { width: 10px; height: 10px; }
+/* ============ 滚动条：macOS overlay 风 ============ */
+::-webkit-scrollbar { width: 9px; height: 9px; }
 ::-webkit-scrollbar-thumb {
-  background: rgba(14, 31, 56, 0.16);
+  background: var(--scrollbar-thumb);
   border-radius: 8px;
-  border: 3px solid transparent;
+  border: 2.5px solid transparent;
   background-clip: content-box;
 }
-::-webkit-scrollbar-thumb:hover { background: rgba(14, 31, 56, 0.28); background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+  background-clip: content-box;
+}
 ::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-corner { background: transparent; }
 
+/* ============ 图标：24 viewBox 线性语言 ============ */
 svg.icon {
   width: 16px;
   height: 16px;
@@ -152,49 +332,23 @@ svg.icon {
   stroke-linejoin: round;
 }
 
-/* ---------- 视图宿主：所有 view 根节点使用 .page-body（页面标题由 shell header 提供） ---------- */
+/* ============ 视图宿主：Finder 风满宽 ============ */
 .page-body {
   flex: 1;
   min-width: 0;
   width: 100%;
-  max-width: 960px;
+  max-width: 1400px;
   margin: 0 auto;
   overflow-y: auto;
-  padding: 22px 26px 24px;
+  padding: 20px 28px 28px;
 }
 
-/* ---------- 玻璃层级 ---------- */
-/* L2 内嵌容器：白 .42 + 1px line，不加 backdrop-filter（禁止 L1 内再叠 L1） */
-.l2 {
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.42);
-  overflow: hidden;
-}
-
-/* ---------- 通用小控件 ---------- */
-button.sm {
-  height: 28px;
-  padding: 0 10px;
-  border-radius: 9px;
-  font-size: 12px;
-  gap: 5px;
-}
-button.icon-btn {
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  justify-content: center;
-  border-radius: 9px;
-}
-button.icon-btn.ghost:hover { border-color: transparent; }
-
-/* 进度条：轨道 rgba(14,31,56,.09)，填充按 usageLevel 着色 */
+/* ============ 进度条 ============ */
 .meter {
   display: block;
   height: 6px;
   border-radius: 999px;
-  background: rgba(14, 31, 56, 0.09);
+  background: var(--fill-2);
   overflow: hidden;
 }
 .meter > i {
@@ -203,13 +357,14 @@ button.icon-btn.ghost:hover { border-color: transparent; }
   min-width: 0;
   border-radius: 999px;
   background: var(--accent);
-  transition: width var(--dur-3, 240ms) cubic-bezier(0.4, 0, 0.2, 1), background var(--dur-1, 150ms);
+  transition: width var(--dur-3) var(--ease), background var(--dur-1) var(--ease);
 }
-.meter > i.warn { background: #b45309; }
-.meter > i.danger { background: #c9332b; }
+.meter > i.warn { background: var(--warn); }
+.meter > i.danger { background: var(--danger); }
 
+/* ============ 断点与可访问性 ============ */
 @media (max-width: 768px) {
-  .page-body { padding: 18px 16px 20px; }
+  .page-body { padding: 16px 16px 20px; }
 }
 
 /* 触摸设备：交互目标 >= 44 / >= 36 */

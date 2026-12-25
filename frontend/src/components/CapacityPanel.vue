@@ -210,21 +210,21 @@ onMounted(() => {
 
 .ph { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .ph-title {
-  font-size: 13.5px;
-  font-weight: 620;
+  font-size: var(--fs-4);
+  font-weight: var(--fw-semibold);
   letter-spacing: 0.01em;
   outline: none;
-  border-radius: 6px;
+  border-radius: var(--radius-s);
 }
-.ph-title:focus-visible { box-shadow: 0 0 0 3px rgba(11, 99, 246, 0.16); }
+.ph-title:focus-visible { box-shadow: var(--focus-ring); }
 .ph-actions { display: flex; align-items: center; gap: 4px; }
 
 .hero { display: flex; flex-direction: column; gap: 10px; }
 .hero-num { display: flex; align-items: baseline; gap: 3px; line-height: 1; }
-.hero-num .num { font-size: 21px; font-weight: 600; letter-spacing: 0.01em; font-variant-numeric: tabular-nums; }
-.hero-num .unit { font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
+.hero-num .num { font-size: var(--fs-6); font-weight: var(--fw-semibold); letter-spacing: 0.01em; font-variant-numeric: tabular-nums; }
+.hero-num .unit { font-size: var(--fs-2); font-weight: var(--fw-semibold); color: var(--text-2); }
 .hero .meter.lg { height: 8px; }
-.hero-sub { font-size: 11.5px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.hero-sub { font-size: var(--fs-1); color: var(--text-2); font-variant-numeric: tabular-nums; }
 
 .rows { display: flex; flex-direction: column; }
 .row {
@@ -234,21 +234,21 @@ onMounted(() => {
   gap: 12px;
   min-height: 42px;
   padding: 9px 14px;
-  border-bottom: 1px solid var(--line);
-  font-size: 13px;
+  border-bottom: 1px solid var(--separator);
+  font-size: var(--fs-3);
 }
 .row:last-child { border-bottom: none; }
-.label { color: var(--ink-2); flex-shrink: 0; }
-.value { color: var(--ink); font-variant-numeric: tabular-nums; text-align: right; }
+.label { color: var(--text-2); flex-shrink: 0; }
+.value { color: var(--text-1); font-variant-numeric: tabular-nums; text-align: right; }
 
-.updated { font-size: 11.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.updated { font-size: var(--fs-1); color: var(--text-3); font-variant-numeric: tabular-nums; }
 
 /* 未融合账户：分域展示 */
 .scopes { display: flex; flex-direction: column; gap: 16px; }
 .scope-name {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ink-2);
+  font-size: var(--fs-2);
+  font-weight: var(--fw-semibold);
+  color: var(--text-2);
   letter-spacing: 0.02em;
   line-height: 1.2;
 }
@@ -260,14 +260,14 @@ onMounted(() => {
 }
 .scope-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
 .scope-pct {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ink);
+  font-size: var(--fs-2);
+  font-weight: var(--fw-semibold);
+  color: var(--text-1);
   font-variant-numeric: tabular-nums;
 }
 .scope-sub {
-  font-size: 11.5px;
-  color: var(--ink-2);
+  font-size: var(--fs-1);
+  color: var(--text-2);
   font-variant-numeric: tabular-nums;
 }
 
@@ -276,11 +276,10 @@ onMounted(() => {
   align-items: center;
   gap: 8px;
   padding: 9px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-m);
   background: var(--danger-soft);
-  border: 1px solid rgba(201, 51, 43, 0.16);
   color: var(--danger);
-  font-size: 12px;
+  font-size: var(--fs-2);
   line-height: 1.5;
 }
 .err-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }

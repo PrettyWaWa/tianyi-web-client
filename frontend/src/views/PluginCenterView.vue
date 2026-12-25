@@ -526,41 +526,41 @@ function trapTab(e) {
 <style scoped>
 .plugin-center { display: block; }
 
-.lede { font-size: 12.5px; line-height: 1.55; color: var(--ink-2); margin-bottom: 14px; }
+.lede { font-size: var(--fs-2); line-height: 1.55; color: var(--text-2); margin-bottom: 14px; }
 
-/* ---- 页签（沿用范围切换的 L2 内嵌胶囊风格）---- */
+/* ---- 页签：Phase 1 §4.9 分段控件（--fill-2 轨道 + --surface 选中段 + --shadow-1）---- */
 .tabs {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  height: 36px;
-  padding: 3px;
+  padding: 2px;
   margin-bottom: 14px;
-  border: 1px solid var(--line);
-  border-radius: 11px;
-  background: rgba(255, 255, 255, 0.42);
+  border-radius: 8px;
+  background: var(--fill-2);
 }
 .tab {
   height: 28px;
   padding: 0 13px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--radius-s);
   background: transparent;
   box-shadow: none;
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--ink-3);
+  font-size: var(--fs-2);
+  font-weight: var(--fw-medium);
+  color: var(--text-2);
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  transition: background var(--dur-1, 150ms), color var(--dur-1, 150ms), box-shadow var(--dur-1, 150ms);
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease),
+    box-shadow var(--dur-1) var(--ease);
 }
-.tab:hover { background: rgba(255, 255, 255, 0.62); color: var(--ink); border-color: transparent; }
+.tab:hover { background: transparent; color: var(--text-1); box-shadow: none; }
 .tab.on {
-  background: #fff;
-  color: var(--ink);
-  font-weight: 620;
-  box-shadow: 0 1px 3px rgba(14, 31, 56, 0.12);
+  background: var(--surface);
+  color: var(--text-1);
+  font-weight: var(--fw-semibold);
+  box-shadow: var(--shadow-1);
+  transition-duration: var(--dur-2);
 }
 .tab-count {
   min-width: 18px;
@@ -570,11 +570,11 @@ function trapTab(e) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 10.5px;
-  font-weight: 600;
+  font-size: var(--fs-1);
+  font-weight: var(--fw-semibold);
   font-variant-numeric: tabular-nums;
-  background: rgba(14, 31, 56, 0.07);
-  color: var(--ink-3);
+  background: transparent;
+  color: var(--text-3);
 }
 .tab.on .tab-count { background: var(--accent-soft); color: var(--accent-strong); }
 
@@ -589,7 +589,7 @@ function trapTab(e) {
   gap: 12px;
   min-height: 68px;
   padding: 13px 16px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--separator);
 }
 .prow:last-child { border-bottom: none; }
 
@@ -597,7 +597,7 @@ function trapTab(e) {
   width: 36px;
   height: 36px;
   flex-shrink: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-m);
   display: grid;
   place-items: center;
   background: var(--accent-soft);
@@ -615,62 +615,61 @@ function trapTab(e) {
 
 .pmeta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .ptitle { display: flex; align-items: center; gap: 7px; min-width: 0; flex-wrap: wrap; }
-.pname { font-size: 13.5px; font-weight: 580; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pver { font-size: 11.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+.pname { font-size: var(--fs-3); font-weight: var(--fw-semibold); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pver { font-size: var(--fs-1); color: var(--text-3); font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .ptag {
   flex-shrink: 0;
   padding: 3px 7px;
   border-radius: 999px;
-  font-size: 10.5px;
-  font-weight: 600;
+  font-size: var(--fs-1);
+  font-weight: var(--fw-semibold);
   line-height: 1;
   white-space: nowrap;
 }
-.ptag.builtin { background: rgba(14, 31, 56, 0.06); color: var(--ink-3); }
+.ptag.builtin { background: var(--fill-2); color: var(--text-3); }
 .ptag.store { background: var(--accent-soft); color: var(--accent-strong); }
 .ptag.accent { background: var(--accent-soft-2); color: var(--accent-strong); }
-.ptag.ok { background: rgba(18, 128, 92, 0.1); color: var(--ok); }
+.ptag.ok { background: var(--fill-2); color: var(--ok-text); }
 .ptag.danger { background: var(--danger-soft); color: var(--danger); }
 
 .pdesc {
-  font-size: 12px;
+  font-size: var(--fs-2);
   line-height: 1.45;
-  color: var(--ink-2);
+  color: var(--text-2);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.pby { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--ink-3); min-width: 0; }
-.pby a { color: var(--accent-strong); text-decoration: none; }
+.pby { display: flex; align-items: center; gap: 8px; font-size: var(--fs-1); color: var(--text-3); min-width: 0; }
+.pby a { color: var(--accent); text-decoration: none; }
 .pby a:hover { text-decoration: underline; }
-.perr-line { font-size: 11.5px; color: var(--danger); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.perr-line { font-size: var(--fs-1); color: var(--danger); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .pact { flex-shrink: 0; display: flex; align-items: center; gap: 6px; }
 /* 「打开」专属页入口：hover 文字与箭头转强调色 */
-.open-btn { color: var(--ink-2); }
-.open-btn:hover { color: var(--accent-strong); background: var(--accent-soft); border-color: transparent; }
+.open-btn { color: var(--text-2); }
+.open-btn:hover { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
 .open-ic { width: 13px; height: 13px; }
-/* 开关按钮：role="switch" + aria-checked，视觉沿用「已启用」胶囊 / 「启用」ghost */
+/* 开关按钮：role="switch" + aria-checked；关=fill-2 中性、开=accent 淡底 */
 .switch {
   height: 28px;
   padding: 0 11px;
   border-radius: 999px;
-  border: 1px solid var(--line);
-  background: rgba(255, 255, 255, 0.55);
-  color: var(--ink-2);
-  font-size: 11.5px;
-  font-weight: 550;
+  border: 1px solid transparent;
+  background: var(--fill-2);
+  color: var(--text-2);
+  font-size: var(--fs-1);
+  font-weight: var(--fw-medium);
   box-shadow: none;
 }
-.switch:hover { background: #fff; border-color: var(--line-2); color: var(--ink); }
+.switch:hover { background: var(--fill-3); border-color: transparent; color: var(--text-1); }
 .switch.on {
-  border-color: rgba(11, 99, 246, 0.16);
   background: var(--accent-soft);
   color: var(--accent-strong);
 }
-.switch.on:hover { background: var(--accent-soft-2); border-color: rgba(11, 99, 246, 0.26); color: var(--accent-strong); }
-.perr { font-size: 11.5px; font-weight: 550; color: var(--danger); }
-.uninstall-btn { color: var(--ink-2); }
+.switch.on:hover { background: var(--accent-soft-2); border-color: transparent; color: var(--accent-strong); }
+.perr { font-size: var(--fs-1); font-weight: var(--fw-medium); color: var(--danger); }
+.uninstall-btn { color: var(--text-2); }
 .uninstall-btn:hover { color: var(--danger); background: var(--danger-soft); border-color: transparent; }
 
 /* ---- 商店工具栏 ---- */
@@ -682,7 +681,7 @@ function trapTab(e) {
   width: 15px;
   height: 15px;
   fill: none;
-  stroke: var(--ink-3);
+  stroke: var(--text-3);
   stroke-width: 1.7;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -692,9 +691,8 @@ function trapTab(e) {
   width: 100%;
   height: 34px;
   padding: 0 10px 0 32px;
-  font-size: 12.5px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.55);
+  font-size: var(--fs-2);
+  border-radius: var(--radius-m);
 }
 .store-bar button { height: 34px; padding: 0 12px; flex-shrink: 0; }
 
@@ -703,14 +701,15 @@ function trapTab(e) {
   flex-wrap: wrap;
   gap: 4px 14px;
   margin: 0 2px 12px;
-  font-size: 11.5px;
+  font-size: var(--fs-1);
   line-height: 1.5;
-  color: var(--ink-3);
+  color: var(--text-3);
 }
-.store-source a { color: var(--accent-strong); text-decoration: none; }
+.store-source a { color: var(--accent); text-decoration: none; }
 .store-source a:hover { text-decoration: underline; }
 .source-cur { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 
+/* 刷新失败警告条（§5.3：--fill-2 底 + --warn-text 文字） */
 .store-warn {
   display: flex;
   align-items: center;
@@ -719,33 +718,33 @@ function trapTab(e) {
   flex-wrap: wrap;
   padding: 8px 12px;
   margin-bottom: 10px;
-  border-radius: 10px;
-  background: rgba(180, 83, 9, 0.08);
-  color: var(--warn);
-  font-size: 12px;
+  border-radius: var(--radius-m);
+  background: var(--fill-2);
+  color: var(--warn-text);
+  font-size: var(--fs-2);
   line-height: 1.45;
 }
-.store-warn button { height: 28px; padding: 0 10px; color: var(--warn); }
+.store-warn button { height: 28px; padding: 0 10px; color: var(--warn-text); }
 
-/* ---- 商店加载 / 错误状态 ---- */
+/* ---- 商店加载 / 错误状态（§5.1 dashed 卡令牌化）---- */
 .store-state {
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 22px 18px;
-  border: 1px dashed var(--line-2);
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.24);
-  color: var(--ink-2);
-  font-size: 12.5px;
+  border: 1px dashed var(--separator-strong);
+  border-radius: var(--radius-l);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--fs-2);
 }
-.store-state.err { border-style: solid; border-color: rgba(201, 51, 43, 0.18); background: rgba(255, 255, 255, 0.34); }
+.store-state.err { border-style: solid; border-color: var(--danger-soft); background: var(--surface); }
 .spinner {
   width: 16px;
   height: 16px;
   flex-shrink: 0;
   border-radius: 50%;
-  border: 2px solid rgba(11, 99, 246, 0.18);
+  border: 2px solid var(--accent-soft);
   border-top-color: var(--accent);
   animation: pc-spin 0.7s linear infinite;
 }
@@ -754,21 +753,21 @@ function trapTab(e) {
   width: 34px;
   height: 34px;
   flex-shrink: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-m);
   display: grid;
   place-items: center;
   background: var(--danger-soft);
   color: var(--danger);
-  font-weight: 700;
-  font-size: 15px;
+  font-weight: var(--fw-semibold);
+  font-size: var(--fs-4);
 }
 .state-text { flex: 1; min-width: 0; }
-.state-title { font-size: 13px; font-weight: 550; color: var(--ink-2); }
-.state-sub { margin-top: 3px; font-size: 12px; line-height: 1.5; color: var(--ink-3); word-break: break-word; }
+.state-title { font-size: var(--fs-3); font-weight: var(--fw-medium); color: var(--text-2); }
+.state-sub { margin-top: 3px; font-size: var(--fs-2); line-height: 1.5; color: var(--text-3); word-break: break-word; }
 .state-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .state-actions button { height: 32px; padding: 0 12px; }
 
-/* ---- 商店卡片（桌面两列，窄屏单列）---- */
+/* ---- 商店卡片（桌面两列，≤768 单列；默认 --surface 面板，悬停 --shadow-1 微升）---- */
 .store-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -780,21 +779,21 @@ function trapTab(e) {
   gap: 8px;
   min-width: 0;
   padding: 14px 14px 12px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.42);
-  transition: background var(--dur-1, 150ms), border-color var(--dur-1, 150ms);
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-l);
+  background: var(--surface);
+  transition: box-shadow var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease);
 }
-.card:hover { background: rgba(255, 255, 255, 0.56); border-color: var(--line-2); }
+.card:hover { border-color: var(--separator); box-shadow: var(--shadow-1); }
 .card-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.card-head .picon { width: 34px; height: 34px; border-radius: 10px; }
+.card-head .picon { width: 34px; height: 34px; border-radius: var(--radius-m); }
 .card-head .picon svg { width: 18px; height: 18px; }
 .card-title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; }
-.card-title .pname { font-size: 13.5px; }
+.card-title .pname { font-size: var(--fs-3); }
 .card-desc {
-  font-size: 12px;
+  font-size: var(--fs-2);
   line-height: 1.55;
-  color: var(--ink-2);
+  color: var(--text-2);
   min-height: 37px;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -806,9 +805,9 @@ function trapTab(e) {
 .tag {
   padding: 2px 7px;
   border-radius: 999px;
-  background: rgba(14, 31, 56, 0.05);
-  color: var(--ink-3);
-  font-size: 10.5px;
+  background: var(--fill-2);
+  color: var(--text-3);
+  font-size: var(--fs-1);
   line-height: 1.4;
 }
 .card-foot {
@@ -819,54 +818,54 @@ function trapTab(e) {
   margin-top: auto;
   padding-top: 2px;
 }
-.card-author { font-size: 11.5px; color: var(--ink-3); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-author { font-size: var(--fs-1); color: var(--text-3); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-act { flex-shrink: 0; display: flex; align-items: center; gap: 6px; }
 .card-act button { height: 30px; min-width: 62px; padding: 0 12px; justify-content: center; }
 .card-err {
   margin: 0;
   padding: 6px 9px;
-  border-radius: 8px;
+  border-radius: var(--radius-s);
   background: var(--danger-soft);
   color: var(--danger);
-  font-size: 11.5px;
+  font-size: var(--fs-1);
   line-height: 1.45;
   word-break: break-word;
 }
 
-/* ---- 空态 ---- */
+/* ---- 空态（§5.1：dashed --separator-strong + --surface-2 底）---- */
 .empty {
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 22px 18px;
-  border: 1px dashed var(--line-2);
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.24);
-  color: var(--ink-3);
+  border: 1px dashed var(--separator-strong);
+  border-radius: var(--radius-l);
+  background: var(--surface-2);
+  color: var(--text-3);
 }
 .empty-icon {
   width: 40px;
   height: 40px;
   flex-shrink: 0;
-  border-radius: 12px;
+  border-radius: var(--radius-l);
   display: grid;
   place-items: center;
-  background: rgba(255, 255, 255, 0.5);
-  border: 1px solid var(--line);
+  background: var(--bg-3);
+  border: 1px solid var(--separator);
 }
 .empty-icon svg {
   width: 20px;
   height: 20px;
   fill: none;
-  stroke: var(--ink-3);
+  stroke: var(--text-3);
   stroke-width: 1.6;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.empty-title { font-size: 13px; font-weight: 550; color: var(--ink-2); }
-.empty-sub { margin-top: 3px; font-size: 12px; color: var(--ink-3); }
+.empty-title { font-size: var(--fs-3); font-weight: var(--fw-medium); color: var(--text-2); }
+.empty-sub { margin-top: 3px; font-size: var(--fs-2); color: var(--text-3); }
 
-/* ---- 弹窗（卸载确认 / 商店源）---- */
+/* ---- 弹窗（§4.5/§6.2：--surface 载体 + --shadow-window + 遮罩浅 .32 / 深 .5，220ms fade+4px）---- */
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -875,24 +874,23 @@ function trapTab(e) {
   align-items: center;
   justify-content: center;
   padding: 20px;
-  background: rgba(14, 31, 56, 0.26);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
-  animation: pc-modal-fade 140ms ease-out;
+  background: rgba(0, 0, 0, 0.32);
+  animation: pc-modal-fade var(--dur-2) var(--ease);
+}
+@media (prefers-color-scheme: dark) {
+  .modal-backdrop { background: rgba(0, 0, 0, 0.5); }
 }
 .modal {
   width: min(440px, 100%);
   max-height: min(78vh, 640px);
   display: flex;
   flex-direction: column;
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.94);
-  border: 1px solid rgba(255, 255, 255, 0.72);
-  box-shadow: 0 24px 60px rgba(14, 31, 56, 0.24), 0 2px 8px rgba(14, 31, 56, 0.08);
-  backdrop-filter: blur(24px) saturate(1.35);
-  -webkit-backdrop-filter: blur(24px) saturate(1.35);
-  color: var(--ink);
-  animation: pc-modal-in 160ms cubic-bezier(0.4, 0, 0.2, 1);
+  border-radius: var(--radius-xl);
+  background: var(--surface);
+  border: 1px solid var(--separator);
+  box-shadow: var(--shadow-window);
+  color: var(--text-1);
+  animation: pc-modal-in var(--dur-2) var(--ease);
 }
 .modal.modal-sm { width: min(400px, 100%); }
 .modal-head {
@@ -901,8 +899,8 @@ function trapTab(e) {
   justify-content: space-between;
   padding: 14px 14px 6px 18px;
 }
-.modal-title { margin: 0; font-size: 14.5px; font-weight: 620; }
-.modal-x { width: 28px; height: 28px; padding: 0; justify-content: center; border-radius: 8px; }
+.modal-title { margin: 0; font-size: var(--fs-5); font-weight: var(--fw-semibold); }
+.modal-x { width: 28px; height: 28px; padding: 0; justify-content: center; border-radius: var(--radius-s); }
 .modal-x .icon { width: 15px; height: 15px; }
 .modal-body {
   padding: 8px 18px 16px;
@@ -912,43 +910,41 @@ function trapTab(e) {
   min-height: 0;
   overflow: auto;
 }
-.field-label { font-size: 12px; color: var(--ink-3); }
+.field-label { font-size: var(--fs-2); color: var(--text-3); }
 .field-input {
   width: 100%;
   height: 36px;
   padding: 0 10px;
-  border-radius: 10px;
-  background: #fff;
-  border: 1px solid var(--line);
-  font-size: 12.5px;
+  border-radius: var(--radius-m);
+  font-size: var(--fs-2);
 }
-.modal-text { margin: 0; font-size: 13.5px; line-height: 1.6; word-break: break-word; }
-.modal-sub { margin: 0; font-size: 12px; line-height: 1.55; color: var(--ink-3); word-break: break-word; }
+.modal-text { margin: 0; font-size: var(--fs-3); line-height: 1.6; word-break: break-word; }
+.modal-sub { margin: 0; font-size: var(--fs-2); line-height: 1.55; color: var(--text-3); word-break: break-word; }
 .modal-sub code {
   padding: 1px 4px;
   border-radius: 4px;
-  background: rgba(14, 31, 56, 0.06);
+  background: var(--fill-2);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11px;
-  color: var(--ink-2);
+  font-size: var(--fs-1);
+  color: var(--text-2);
 }
 .modal-error {
   margin: 0;
   padding: 7px 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-s);
   background: var(--danger-soft);
   color: var(--danger);
-  font-size: 12px;
+  font-size: var(--fs-2);
   line-height: 1.5;
 }
 .modal-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 0 18px 16px; flex-wrap: wrap; }
-.modal-foot button { height: 34px; padding: 0 14px; border-radius: 9px; font-size: 13px; }
+.modal-foot button { height: 34px; padding: 0 14px; border-radius: var(--radius-s); font-size: var(--fs-3); }
 button.danger-solid { background: var(--danger); color: #fff; border-color: transparent; }
-button.danger-solid:hover { background: #b02a23; border-color: transparent; }
+button.danger-solid:hover { background: var(--danger-strong); border-color: transparent; }
 @keyframes pc-modal-fade { from { opacity: 0; } to { opacity: 1; } }
-@keyframes pc-modal-in { from { opacity: 0; transform: translateY(8px) scale(0.985); } to { opacity: 1; transform: none; } }
+@keyframes pc-modal-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 
-@media (max-width: 720px) {
+@media (max-width: 768px) {
   .store-grid { grid-template-columns: 1fr; }
   .card-desc { min-height: 0; }
 }
@@ -967,7 +963,7 @@ button.danger-solid:hover { background: #b02a23; border-color: transparent; }
   .switch { height: 36px; }
   .pact button { min-height: 36px; }
   .tab { height: 32px; }
-  .tabs { height: 40px; }
+  .tabs { padding: 3px; }
   .card-act button { height: 36px; }
   .store-bar button, .store-bar input { height: 40px; }
   .modal-foot button { height: 44px; }

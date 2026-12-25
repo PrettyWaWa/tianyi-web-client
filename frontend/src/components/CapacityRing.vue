@@ -61,11 +61,11 @@ const sentence = computed(() => usageSentence(pct.value, used.value, total.value
   background: transparent;
   box-shadow: none;
 }
-.cap-ring:hover { background: rgba(255, 255, 255, 0.6); }
+.cap-ring:hover { background: var(--fill-1); }
 .cap-ring svg { width: 32px; height: 32px; display: block; }
 .ring-track {
   fill: none;
-  stroke: rgba(14, 31, 56, 0.1);
+  stroke: var(--fill-2);
   stroke-width: 3;
 }
 .ring-fill {
@@ -73,10 +73,10 @@ const sentence = computed(() => usageSentence(pct.value, used.value, total.value
   stroke: var(--accent);
   stroke-width: 3;
   stroke-linecap: round;
-  transition: stroke-dashoffset var(--dur-3, 240ms) cubic-bezier(0.4, 0, 0.2, 1), stroke var(--dur-1, 150ms);
+  transition: stroke-dashoffset var(--dur-3) var(--ease), stroke var(--dur-1) var(--ease);
 }
-.ring-fill.warn { stroke: #b45309; }
-.ring-fill.danger { stroke: #c9332b; }
+.ring-fill.warn { stroke: var(--warn); }
+.ring-fill.danger { stroke: var(--danger); }
 
 @media (pointer: coarse) {
   .cap-ring { width: 44px; height: 44px; }
