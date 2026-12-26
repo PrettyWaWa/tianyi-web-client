@@ -1194,7 +1194,7 @@ function runFileAction(action) {
   const entry = selectedEntry.value
   if (!entry) return
   try {
-    action.run({ entry, toast: pushToast, openDrawer, closeDrawer })
+    action.run({ entry, toast: pushToast, openDrawer, closeDrawer, scope: scope.value, entries: entries.value.slice() })
   } catch (e) {
     error.value = e?.message || '操作失败'
   }
